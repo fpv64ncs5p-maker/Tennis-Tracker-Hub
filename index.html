@@ -4710,6 +4710,7 @@ function clearGymSession(){
   if(!confirm('Clear all exercises from this session?'))return;
   gymSession.exercises=[];
   delete gymSession.fromTemplate;
+  _deloadTrimmed=null;
   _clearGymDraft();
   clearDirty();
   renderSessionExercises();
@@ -4789,11 +4790,52 @@ function _renderExRow(e,i){
 function renderTemplateBanner(){
   const el=document.getElementById('gym-template-banner');
   if(!el)return;
+  let trim='';
+  try{trim=deloadTrimHtml()}catch(e){trim='';}
   const ft=gymSession&&gymSession.fromTemplate;
-  if(!ft||!ft.name){el.innerHTML='';return;}
+  if(!ft||!ft.name){el.innerHTML=trim;return;}
   el.innerHTML='<div class="card" style="padding:7px 11px;margin-bottom:8px;display:flex;align-items:center;gap:8px">'+
     '<span style="font-size:13px;flex:1">⭐ From template: <b>'+esc(ft.name)+'</b></span>'+
-    '<button class="btn btn-ghost" style="padding:3px 9px;font-size:11px" onclick="clearSessionTemplate()">✕</button></div>';
+    '<button class="btn btn-ghost" style="padding:3px 9px;font-size:11px" onclick="clearSessionTemplate()">✕</button></div>'+trim;
+}
+// Deload trim (2026-11-29, Jo): a deload keeps the main patterns at reduced
+// load; the light accessory rows are what make the session long. This is OPT-IN
+// and does not fire on its own, because two of Jo's light rows (Back extension,
+// Cable Anti-rotation) are doing lower-back rehab duty and are exactly what she
+// would want to keep. Removed rows go back via the normal Add Exercise picker,
+// and an Undo restores them all at once.
+let _deloadTrimmed=null;
+function _isDeloadWeekNow(){
+  try{const c=cycleNow();return !!(c&&c.week&&c.week.id==='deload')}catch(e){return false}
+}
+function deloadTrimHtml(){
+  if(!_isDeloadWeekNow()||!gymSession||!gymSession.exercises)return '';
+  if(_deloadTrimmed&&_deloadTrimmed.length)
+    return '<div class="card" style="padding:7px 11px;margin-bottom:8px;display:flex;align-items:center;gap:8px">'+
+      '<span style="font-size:13px;flex:1">😴 Trimmed '+_deloadTrimmed.length+' light exercises</span>'+
+      '<button class="btn btn-ghost" style="padding:3px 9px;font-size:11px" onclick="deloadUntrim()">↩ Undo</button></div>';
+  const light=gymSession.exercises.filter(function(e){return e&&e.role==='light'});
+  if(light.length<2)return '';
+  return '<div class="card" style="padding:7px 11px;margin-bottom:8px;display:flex;align-items:center;gap:8px">'+
+    '<span style="font-size:13px;flex:1">😴 Deload week — drop the '+light.length+' light exercises for a shorter session?</span>'+
+    '<button class="btn btn-ghost" style="padding:3px 9px;font-size:11px" onclick="deloadTrim()">Trim</button></div>';
+}
+function deloadTrim(){
+  if(!gymSession||!gymSession.exercises)return;
+  const keep=[],cut=[];
+  gymSession.exercises.forEach(function(e){(e&&e.role==='light'?cut:keep).push(e)});
+  if(!cut.length)return;
+  _deloadTrimmed=cut;
+  gymSession.exercises=keep;
+  renderSessionExercises();
+  toast('😴 '+cut.length+' light exercises trimmed — Undo, or re-add any from the picker');
+}
+function deloadUntrim(){
+  if(!_deloadTrimmed||!_deloadTrimmed.length)return;
+  gymSession.exercises=gymSession.exercises.concat(_deloadTrimmed);
+  const n=_deloadTrimmed.length;_deloadTrimmed=null;
+  renderSessionExercises();
+  toast('↩ '+n+' exercises back');
 }
 function clearSessionTemplate(){
   if(gymSession)delete gymSession.fromTemplate;
@@ -12788,11 +12830,11 @@ const SEASON_CLIMB={
   peak: {label:'Peak',emoji:'🏔️',focus:'Hardest routes · board',wedDouble:true},
 };
 const SEASON_DELOAD={id:'deload',label:'Deload',emoji:'😴',color:'#64748b',gymPhase:'deload',goal:'Deload',
-  pct:60,sets:2,reps:'10',rest:"1'30\"",gymMaxMin:45,
+  pct:60,sets:2,reps:'10',rest:"1'30\"",gymMaxMin:60,
   gym:'2 × 10 @ ~60% · max 45 min',gymFreq:'1–2×/week',climb:'Easy routes only',tennis:'Easier pace',
   wedDouble:false,maxHard:1,noFingers:true,remove:'Board, fingerboard, wrist loading, anything to failure'};
 const SEASON_LIMITS={blockMin:2,blockMax:5,finalMin:1,finalMax:2};
-const CYCLE_RULES={restDays:2,gymTarget:2,hardGymMin:50,hardGymPct:75,hardRir:2,deloadLeeway:5};
+const CYCLE_RULES={restDays:2,gymTarget:2,hardGymMin:50,hardGymPct:75,hardRir:2,deloadLeeway:5,deloadMaxSets:24};
 
 function defaultSeason(startDate){
   return {v:2,startDate,leadDeload:true,finalDeload:2,
@@ -13249,7 +13291,8 @@ function _weekActivity(from,to,todayStr){
     add(s.date,{kind:'gym',level:_e.level,rpe:_e.rpe,long,mins,
       lower:ex.filter(e=>e&&LOWER.includes(e.cat)).length>=2,
       legsHeavy:_legsHeavy(ex),
-      maxSets:strength.reduce((m,e)=>Math.max(m,setsPerSideForCheck(e)),0),label:'💪 Gym'});
+      maxSets:strength.reduce((m,e)=>Math.max(m,setsPerSideForCheck(e)),0),
+      sets:strength.reduce((t,e)=>t+(parseFloat(e.sets)||0),0),label:'💪 Gym'});
   });
   DB.climbSessions().filter(s=>inR(s.date)).forEach(s=>{
     const board=(s.blocks||[]).some(b=>b.type==='board');
@@ -13525,6 +13568,7 @@ function computeWeekCheck(todayStr,nowStr){
     gyms.forEach(g=>{
       // ~5 min leeway (Jo, 2026-10-22): a 50-min easy session is still a deload
       if(g.mins&&g.mins>w.gymMaxMin+CYCLE_RULES.deloadLeeway)warn(`Gym on ${_dow(g.date)} took ${g.mins} min — deload max ~${w.gymMaxMin}.`);
+      if(g.sets&&g.sets>CYCLE_RULES.deloadMaxSets)warn(`Gym on ${_dow(g.date)}: ${g.sets} sets — a deload wants about ${CYCLE_RULES.deloadMaxSets}.`);
       if(g.maxSets>w.sets)warn(`Gym on ${_dow(g.date)} had ${g.maxSets} sets on an exercise — deload is ${w.sets} sets.`);
     });
   }else{
