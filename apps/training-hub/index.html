@@ -602,6 +602,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
       <div id="gym-log">
         <div id="gym-report-banner"></div>
         <div id="gym-planned-banner"></div>
+        <div id="gym-template-banner"></div>
         <div id="gym-edit-banner" style="display:none;background:var(--warn,#f59e0b);color:#000;padding:8px 12px;border-radius:8px;margin-bottom:8px;font-size:13px;font-weight:600;text-align:center">✏️ Editing saved session — changes will overwrite the original <button onclick="cancelGymEdit()" style="background:#fff3;border:none;border-radius:4px;padding:2px 8px;margin-left:8px;cursor:pointer;font-size:12px">Cancel</button></div>
         <div id="gym-draft-banner" style="display:none;background:#dbeafe;border:1px solid #93c5fd;padding:8px 12px;border-radius:8px;margin-bottom:8px;font-size:13px;align-items:center;gap:8px;flex-wrap:wrap">
           <span></span>
@@ -3504,6 +3505,8 @@ function loadTemplate(id){
       return;
     }
     loadPlanIntoLog(plan,pct,null);
+    gymSession.fromTemplate={id:t.id,name:t.name};
+    renderSessionExercises();
     toast(`⭐ "${t.name}" loaded — heavy / light follow this week`);
     return;
   }
@@ -3523,6 +3526,8 @@ function loadTemplate(id){
   // Use current macro phase intensity, fallback to template's stored intensity
   const _phaseId=currentGymPhaseId();
   loadPlanIntoLog(t.exercises, currentPhaseIntensity(), _phaseId);
+  gymSession.fromTemplate={id:t.id,name:t.name};
+  renderSessionExercises();
   toast(`⭐ "${t.name}" loaded — add more exercises below`);
 }
 
@@ -4704,6 +4709,7 @@ function addExerciseToSession(){
 function clearGymSession(){
   if(!confirm('Clear all exercises from this session?'))return;
   gymSession.exercises=[];
+  delete gymSession.fromTemplate;
   _clearGymDraft();
   clearDirty();
   renderSessionExercises();
@@ -4777,8 +4783,25 @@ function _renderExRow(e,i){
   </div>`;
 }
 
+// Which template this session came from (2026-11-29). The toast vanishes, so
+// after loading there was nothing on screen saying which one you picked — Jo ran
+// Full body B believing it was C, and we only worked it out from a note on one row.
+function renderTemplateBanner(){
+  const el=document.getElementById('gym-template-banner');
+  if(!el)return;
+  const ft=gymSession&&gymSession.fromTemplate;
+  if(!ft||!ft.name){el.innerHTML='';return;}
+  el.innerHTML='<div class="card" style="padding:7px 11px;margin-bottom:8px;display:flex;align-items:center;gap:8px">'+
+    '<span style="font-size:13px;flex:1">⭐ From template: <b>'+esc(ft.name)+'</b></span>'+
+    '<button class="btn btn-ghost" style="padding:3px 9px;font-size:11px" onclick="clearSessionTemplate()">✕</button></div>';
+}
+function clearSessionTemplate(){
+  if(gymSession)delete gymSession.fromTemplate;
+  renderSessionExercises();
+}
 function renderSessionExercises(){
   _saveGymDraft(); // autosave every time exercises change
+  try{renderTemplateBanner()}catch(e){}
   const el=document.getElementById('gym-exercises-list');
   const clearBtn=document.getElementById('btn-clear-session');
   if(clearBtn)clearBtn.style.display=gymSession.exercises.length?'':'none';
@@ -4934,7 +4957,7 @@ function saveGymSession(){
   }
   if(gymEditId){
     if(!confirm('Overwrite the original session with your changes?'))return;
-    const session={id:gymEditId,date,bodyWeight:bw,height,bodyFat,muscleMass,startTime,endTime,durationMins,goal,exercises:[...gymSession.exercises]};
+    const session={id:gymEditId,date,bodyWeight:bw,height,bodyFat,muscleMass,startTime,endTime,durationMins,goal,fromTemplate:gymSession.fromTemplate||null,exercises:[...gymSession.exercises]};
     DB.updateGym(session);
     _updateORMCache(session.exercises, session.date);
     gymEditId=null;
@@ -4944,7 +4967,7 @@ function saveGymSession(){
     toast('✅ Session updated!');
     showVolumeSummary(session);
   } else {
-    const session={id:Date.now(),date,bodyWeight:bw,height,bodyFat,muscleMass,startTime,endTime,durationMins,goal,exercises:[...gymSession.exercises]};
+    const session={id:Date.now(),date,bodyWeight:bw,height,bodyFat,muscleMass,startTime,endTime,durationMins,goal,fromTemplate:gymSession.fromTemplate||null,exercises:[...gymSession.exercises]};
     DB.saveGym(session);
     _updateORMCache(session.exercises, session.date);
     clearDirty();
@@ -5921,6 +5944,14 @@ function buildGymReport(from,to){
       if(!(parseFloat(e.intensity)>0))noPct++;
     });
   });
+  const tmplUse={};
+  all.forEach(function(x){
+    const n=(x.fromTemplate&&x.fromTemplate.name)?x.fromTemplate.name:null;
+    if(n)tmplUse[n]=(tmplUse[n]||0)+1;
+  });
+  R.templates=Object.keys(tmplUse).sort(function(a,b){return tmplUse[b]-tmplUse[a]})
+    .map(function(n){return {name:n,n:tmplUse[n]}});
+  R.templatesUntracked=all.length-R.templates.reduce(function(a,t){return a+t.n},0);
   R.overview={sessions:all.length,hours:Math.round(mins/60*10)/10,
     avgMin:durN?Math.round(mins/durN):0,
     perWeek:weeks.length?Math.round(all.length/weeks.length*10)/10:0,
@@ -6261,6 +6292,8 @@ function renderGymReport(){
     '</div>'+
     '<div class="text-xs-muted" style="margin-top:6px;line-height:1.6">Phases logged: '+_esc(phaseStr)+
       '<br>Trained in '+R.weeksTrained+' of '+R.weeks+' weeks · longest gap '+o.longestGap+' days'+
+      ((R.templates&&R.templates.length)?'<br>Templates used: '+R.templates.map(function(t){return _esc(t.name)+' ×'+t.n}).join(' · ')+
+        (R.templatesUntracked?' · '+R.templatesUntracked+' not from a template':''):'')+
       (prev?'<br>Compared with your report to '+fmtDate(prev.to):'')+'</div>'+
     '</div>';
 
@@ -6496,8 +6529,9 @@ function renderGymHistory(){
     const cats=[...new Set(s.exercises.map(e=>e.cat))];
     const durStr=s.durationMins?` · ⏱ ${Math.floor(s.durationMins/60)>0?Math.floor(s.durationMins/60)+'h ':''}${s.durationMins%60}min`:'';
     const timeStr=(s.startTime&&s.endTime)?` · ${s.startTime}–${s.endTime}`:'';
+    const tmplStr=(s.fromTemplate&&s.fromTemplate.name)?`<div class="text-xxs-muted" style="margin-top:1px">⭐ ${esc(s.fromTemplate.name)}</div>`:'';
     return `<div class="session-item" style="position:relative" onclick="showSessionDetail('gym','${s.id}')">
-      <div class="session-date">${fmtDate(s.date)}</div>
+      <div class="session-date">${fmtDate(s.date)}</div>${tmplStr}
       <div class="session-meta">${s.exercises.length} exercises${s.bodyWeight?' · '+s.bodyWeight+' kg':''}${durStr}${timeStr}</div>
       <div class="session-tags">${cats.map(c=>`<span class="session-tag">${c}</span>`).join('')}</div>
       <button class="btn-icon" style="position:absolute;top:10px;right:10px;font-size:14px" onclick="event.stopPropagation();editGymSession('${s.id}')">✏️</button>
@@ -6518,6 +6552,7 @@ function showSessionDetail(type,id){
     if(s.bodyFat)bodyParts.push(`🔵 ${s.bodyFat}% fat`);
     if(s.muscleMass)bodyParts.push(`💪 ${s.muscleMass} kg muscle`);
     if(bodyParts.length)html+=`<p style="color:var(--muted);font-size:13px;margin-bottom:8px">${bodyParts.join(' · ')}</p>`;
+    if(s.fromTemplate&&s.fromTemplate.name)html+=`<p style="font-size:13px;margin:-4px 0 8px">⭐ From template: <b>${esc(s.fromTemplate.name)}</b></p>`;
     const durStr=s.durationMins?(()=>{const h=Math.floor(s.durationMins/60),m=s.durationMins%60;return '⏱ '+(h>0?h+'h ':'')+m+'min';})():'';
     html+=`<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap">
       <span style="font-size:12px;font-weight:600;color:var(--muted)">🕐</span>
@@ -6652,11 +6687,13 @@ function showSessionDetail(type,id){
         <button class="btn btn-ghost" style="flex:1" onclick="saveSessionAsTemplate('${s.id}')">⭐ Save Template</button>
         <button class="btn btn-gym" style="flex:2" onclick="quickAddToSession('${s.id}')">＋ Add Exercise</button>
        </div>
+       <button class="btn btn-ghost btn-block" style="margin-top:8px" onclick="exportSessionPdf('gym','${s.id}')">📄 Export PDF</button>
        <button class="btn btn-ghost btn-block" style="margin-top:8px;color:var(--red)" onclick="deleteGymSession('${s.id}')">🗑 Delete session</button>`
     : `<div style="display:flex;gap:8px;margin-top:12px">
         <button class="btn btn-ghost" style="flex:1;color:var(--red)" onclick="deleteClimbSession('${s.id}')">🗑 Delete</button>
         <button class="btn btn-climb" style="flex:2" onclick="editClimbSession('${s.id}')">✏️ Edit Session</button>
-       </div>`;
+       </div>
+       <button class="btn btn-ghost btn-block" style="margin-top:8px" onclick="exportSessionPdf('climb','${s.id}')">📄 Export PDF</button>`;
   document.getElementById('session-detail-content').innerHTML=html+quickAddBtn+'<div style="height:8px"></div>';
   openModal('modal-session-detail');
 }
@@ -17250,6 +17287,91 @@ function tsRenderDetail(){
 // ── Print-to-PDF report ─────────────────────────────────────
 // No PDF library: a print-only stylesheet + window.print() keeps the app
 // single-file with no dependencies. iOS turns the print sheet into a PDF.
+// One session as a PDF, gym or climbing. Uses the existing print pipeline
+// (#print-root + the @media print block) rather than bundling a PDF library,
+// which keeps the single-file, no-CDN architecture.
+function _pdfEsc(v){return esc(String(v==null?'':v));}
+function _pdfRow(cells,tag){tag=tag||'td';return '<tr>'+cells.map(function(c){return '<'+tag+'>'+c+'</'+tag+'>'}).join('')+'</tr>';}
+function gymSessionPdfHtml(s){
+  const head=[];
+  if(s.durationMins){const h=Math.floor(s.durationMins/60),m=s.durationMins%60;head.push((h?h+'h ':'')+m+' min');}
+  if(s.startTime&&s.endTime)head.push(_pdfEsc(s.startTime)+'–'+_pdfEsc(s.endTime));
+  if(s.goal)head.push(_pdfEsc(s.goal));
+  if(s.fromTemplate&&s.fromTemplate.name)head.push('Template: '+_pdfEsc(s.fromTemplate.name));
+  const body=[];
+  if(s.bodyWeight)body.push(_pdfEsc(s.bodyWeight)+' kg');
+  if(s.height)body.push(_pdfEsc(s.height)+' cm');
+  if(s.bodyFat)body.push(_pdfEsc(s.bodyFat)+'% fat');
+  if(s.muscleMass)body.push(_pdfEsc(s.muscleMass)+' kg muscle');
+  let sets=0;
+  const rows=(s.exercises||[]).map(function(e){
+    if(e.type==='cardio'||e.cardio){
+      const bits=[];
+      if(e.duration)bits.push(e.duration+' min');
+      if(e.level)bits.push('level '+e.level);
+      if(e.distance)bits.push(e.distance+' '+(e.distLabel||''));
+      if(e.rpm)bits.push(e.rpm+' '+(e.rpmLabel||''));
+      return _pdfRow([_pdfEsc(e.name),_pdfEsc(e.cat||''),_pdfEsc(bits.join(' · ')),'','','',_pdfEsc(e.notes||'')]);
+    }
+    const n=parseFloat(e.sets);if(n>0)sets+=n;
+    const sr=_pdfEsc(e.sets)+'×'+_pdfEsc(e.reps)+(e.perSide?' /side':'');
+    let load=e.weight?_pdfEsc(e.weight)+' kg':'';
+    if(e.slingLvl)load='Sling lvl '+_pdfEsc(e.slingLvl);
+    if(typeof _impactHas==='function'&&_impactHas(e)){
+      const c=_impactContactsOf(e);
+      load=(e.impactStage?'stage '+_pdfEsc(e.impactStage):'')+(e.stepCm?' · '+_pdfEsc(e.stepCm)+' cm':'')+(c?' · '+c+' contacts':'');
+    }
+    const rir=(e.rir!=null&&String(e.rir).trim()!=='')?'RIR '+_pdfEsc(e.rir):'';
+    return _pdfRow([_pdfEsc(e.name),_pdfEsc(e.cat||''),sr,_pdfEsc(e.rest||''),load,
+      (e.intensity?_pdfEsc(e.intensity)+'%':'')+(rir?' · '+rir:''),_pdfEsc(e.notes||'')]);
+  }).join('');
+  return '<h1>Gym session — '+_pdfEsc(fmtDate(s.date))+'</h1>'+
+    (head.length?'<p>'+head.join(' · ')+'</p>':'')+
+    (body.length?'<p>'+body.join(' · ')+'</p>':'')+
+    '<table>'+_pdfRow(['Exercise','Area','Sets × reps','Rest','Load','Effort','Notes'],'th')+rows+'</table>'+
+    '<p>'+(s.exercises||[]).length+' exercises · '+sets+' sets</p>';
+}
+function climbSessionPdfHtml(s){
+  const head=[];
+  if(s.gym)head.push(_pdfEsc(typeof gymLabel==='function'?gymLabel(s.gym):s.gym));
+  if(s.duration)head.push(_pdfEsc(s.duration)+' min');
+  if(s.startTime&&s.endTime)head.push(_pdfEsc(s.startTime)+'–'+_pdfEsc(s.endTime));
+  if(s.plan&&s.plan.label)head.push('Plan: '+_pdfEsc(s.plan.label));
+  let routes=[];
+  try{routes=getSessionRoutes(s)||[]}catch(e){routes=[]}
+  let meters=0,moves=0;
+  const rows=routes.map(function(r){
+    const cnt=parseFloat(r.count)||1;
+    if(r.wallH)meters+=(parseFloat(r.wallH)||0)*cnt;
+    if(r.movements)moves+=(parseFloat(r.movements)||0)*cnt;
+    return _pdfRow([_pdfEsc(r.grade||''),_pdfEsc(r.result||''),_pdfEsc(r.ctype||r.section||''),
+      _pdfEsc(r.angle||''),r.movements?_pdfEsc(r.movements)+' mv':'',
+      (r.tries?_pdfEsc(r.tries)+' tries':''),_pdfEsc(r.notes||'')]);
+  }).join('');
+  let board=0;
+  try{board=(typeof _climbBoardMoves==='function')?(_climbBoardMoves(s)||0):0}catch(e){board=0}
+  return '<h1>Climbing session — '+_pdfEsc(fmtDate(s.date))+'</h1>'+
+    (head.length?'<p>'+head.join(' · ')+'</p>':'')+
+    (rows?'<table>'+_pdfRow(['Grade','Result','Type','Angle','Moves','Tries','Notes'],'th')+rows+'</table>'
+        :'<p>No routes logged.</p>')+
+    '<p>'+routes.length+' routes · '+Math.round(meters)+' m'+
+      (moves?' · '+moves+' route moves':'')+(board?' · '+board+' board moves':'')+'</p>'+
+    (s.notes?'<p>'+_pdfEsc(s.notes)+'</p>':'');
+}
+function exportSessionPdf(type,id){
+  const list=type==='gym'?DB.gymSessions():DB.climbSessions();
+  const s=list.find(function(x){return String(x.id)===String(id)});
+  if(!s){toast('Session not found');return;}
+  const root=document.getElementById('print-root');
+  if(!root){toast('Cannot print from here');return;}
+  try{root.innerHTML=(type==='gym')?gymSessionPdfHtml(s):climbSessionPdfHtml(s);}
+  catch(e){toast('Could not build the PDF');root.innerHTML='';return;}
+  const restore=function(){root.innerHTML='';window.removeEventListener('afterprint',restore);};
+  window.addEventListener('afterprint',restore);
+  setTimeout(restore,120000);   // iOS Safari does not always fire afterprint
+  setTimeout(function(){window.print()},60);
+}
+
 function tsExport(id){
   const s=tsSheets().find(x=>x.id===id);
   if(!s) return;
