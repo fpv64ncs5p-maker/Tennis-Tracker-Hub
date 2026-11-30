@@ -1026,7 +1026,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
           </div>
           <div id="fb-exercises-list"></div>
           <div id="fb-ex-picker"></div>
-          <button class="btn btn-gym btn-block" id="btn-add-fb-exercise" onclick="openFBAddExercise()">＋ Add Hang Exercise</button>
+          <button class="btn btn-gym btn-block" id="btn-add-fb-exercise" onclick="openFBAddExercise()">＋ Add Exercise</button>
           <button class="btn btn-ghost btn-block" id="btn-fb-repeat" style="margin-top:8px" onclick="repeatLastFBSession()">🔁 Repeat last session</button>
           <div id="fb-templates"></div>
           <button class="btn btn-ghost btn-block" id="btn-fb-save-tmpl" style="margin-top:8px;display:none" onclick="saveFBAsTemplate()">⭐ Save as template</button>
@@ -5643,6 +5643,9 @@ function weeklySetsByMuscle(){
     if(!out[k])out[k]={};
     Object.entries(m).forEach(([mu,v])=>{out[k][mu]=(out[k][mu]||0)+v;});
   });
+  // strength exercises logged inside fingerboard sessions count too (2026-11-30)
+  const fb=_fbStrengthByWeek();
+  Object.keys(fb).forEach(k=>{if(!out[k])out[k]={};Object.entries(fb[k]).forEach(([mu,v])=>{out[k][mu]=(out[k][mu]||0)+v;});});
   return out;
 }
 
@@ -6024,6 +6027,8 @@ function buildGymReport(from,to){
     const m=calcSetsByMuscle(s.exercises);
     Object.keys(m).forEach(k=>{tot[k]=(tot[k]||0)+m[k];});
   });
+  const fbStr=_fbStrengthSets(from,to);   // strength logged in FB counts too
+  Object.keys(fbStr).forEach(k=>{tot[k]=(tot[k]||0)+fbStr[k];});
   const target=weeks.reduce((a,w)=>a+weekSetsTarget(w),0);
   R.setsTarget=target;
   R.muscles=Object.keys(tot).map(k=>({key:k,label:MUSCLE_LABELS[k]||k,zone:MUSCLE_ZONE[k]||'',
@@ -6448,6 +6453,7 @@ function _fbReportProg(from,to){
     .forEach(function(s){
       const bw=parseFloat(s.bodyWeight)||null;
       (s.exercises||[]).forEach(function(e){
+        if(_fbIsStrength(e))return;           // strength is in Sets per Muscle, not here
         const dm=_fbDayMax(e);if(dm===null)return;
         const o=byName[e.name]||(byName[e.name]={name:e.name,n:0,first:null,last:null,best:null,
           perSide:e.perSide,isLift:_fbIsLift(e),lastBw:bw,bestBw:bw});
@@ -12186,8 +12192,36 @@ function _fbSigned(n){const r=Math.round(n*100)/100;return (r>0?'+':'')+r;}
 // e.fbLift wins; MS Load Straight and the hangs fall through to false.
 const FB_LIFT_RE=/pinch|wood(en)?\s*ball|\bball\b|block|finger\s*roll|\broll\b|\blift\b/i;
 function _fbIsLift(e){
+  if(!e||e.fbStrength)return false;            // strength exercises are neither
   if(e&&e.fbLift!==undefined)return !!e.fbLift;
   return !!(e&&e.name&&FB_LIFT_RE.test(e.name));
+}
+function _fbIsStrength(e){return !!(e&&e.fbStrength);}
+// {weekKey:{muscle:sets}} from strength exercises logged inside FB sessions
+function _fbStrengthByWeek(){
+  const out={};
+  DB.fbSessions().forEach(function(s){
+    if(!s||s.fbv!==2||!s.date)return;
+    const k=_weekKey(s.date);if(!k)return;
+    const ex=(s.exercises||[]).filter(_fbIsStrength);
+    if(!ex.length)return;
+    const m=calcSetsByMuscle(ex);
+    if(!out[k])out[k]={};
+    Object.entries(m).forEach(function(kv){out[k][kv[0]]=(out[k][kv[0]]||0)+kv[1];});
+  });
+  return out;
+}
+// {muscle:sets} from FB strength exercises over [from,to]
+function _fbStrengthSets(from,to){
+  const out={};
+  DB.fbSessions().forEach(function(s){
+    if(!s||s.fbv!==2||!s.date||s.date<from||s.date>to)return;
+    const ex=(s.exercises||[]).filter(_fbIsStrength);
+    if(!ex.length)return;
+    const m=calcSetsByMuscle(ex);
+    Object.entries(m).forEach(function(kv){out[kv[0]]=(out[kv[0]]||0)+kv[1];});
+  });
+  return out;
 }
 // Grip strength as a fraction of bodyweight. For a per-side lift the logged kg is
 // ONE hand, so both hands = 2x; a two-hand lift already is both. 100% combined =
@@ -12207,12 +12241,13 @@ function _fbPctBM(bw,dayMax,perSide){
   return Math.round(perHand/b*100);
 }
 function _fbBW(){const v=parseFloat(_normalizeKgInput(document.getElementById('fb-bw').value));return isNaN(v)?null:v;}
-function _fbChips(dayMax,prevMax,bw,perSide,isLift){
+function _fbChips(dayMax,prevMax,bw,perSide,isLift,isStrength){
   const chips=[];
   if(dayMax===null)return '';
   chips.push(`<span class="meta-pill weight">Day Max ${_fbSigned(dayMax)} kg</span>`);
   if(prevMax)chips.push(`<span class="meta-pill intensity">${Math.round(dayMax/prevMax*100)}% of last (${_fbSigned(prevMax)})</span>`);
-  if(isLift){
+  if(isStrength){/* a strength exercise: no hang %BM, no grip ratio */}
+  else if(isLift){
     const g=_fbGripPct(bw,dayMax,perSide);
     if(g)chips.push(`<span class="meta-pill">${g.combined}% BW grip · ${g.perHand}%/hand</span>`);
   }else{
@@ -12244,7 +12279,7 @@ function renderFBExercises(){
     const prevMax=_fbPrevDayMax(e.name);
     return `<div class="card" style="margin-bottom:8px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-        <div style="font-weight:700;font-size:14px">${esc(e.name)}</div>
+        <div style="font-weight:700;font-size:14px">${esc(e.name)}${_fbIsStrength(e)?' <span style="font-size:10px;color:#388bfd;font-weight:600">💪 strength</span>':''}</div>
         <button class="btn btn-ghost" style="padding:2px 8px;font-size:13px;color:var(--red)" onclick="removeFBExercise(${i})">🗑</button>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
@@ -12260,9 +12295,9 @@ function renderFBExercises(){
         <label style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--muted);align-self:flex-end;padding-bottom:6px;cursor:pointer">
           <input type="checkbox" ${e.perSide?'checked':''} onchange="fbExSide(${i},this.checked)" style="width:15px;height:15px">Per side (L + R)
         </label>
-        <label style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--muted);align-self:flex-end;padding-bottom:6px;cursor:pointer">
+        ${_fbIsStrength(e)?'':`<label style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--muted);align-self:flex-end;padding-bottom:6px;cursor:pointer">
           <input type="checkbox" ${_fbIsLift(e)?'checked':''} onchange="fbExLift(${i},this.checked)" style="width:15px;height:15px">Weight lift (not a hang)
-        </label>
+        </label>`}
       </div>
       ${e.perSide?`<div class="text-xxs-muted" style="margin:-4px 0 8px">${e.sets} × /side — counts as ${(parseFloat(e.sets)||0)*2} hangs</div>`:''}
       <div style="font-size:10px;color:var(--muted);font-weight:600;margin-bottom:4px">LOAD PER SET (±KG) · TAP DOT WHEN DONE</div>
@@ -12275,7 +12310,7 @@ function renderFBExercises(){
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
         <span style="font-size:10px;color:var(--muted);font-weight:600">RPE</span>
         <input type="text" inputmode="numeric" value="${e.rpe??''}" placeholder="8" style="width:40px;text-align:center;padding:6px 2px;font-size:13px" onchange="fbExField(${i},'rpe',this.value)"><span style="font-size:11px;color:var(--muted)">/10</span>
-        ${_fbChips(dayMax,prevMax,bw,e.perSide,_fbIsLift(e))}
+        ${_fbChips(dayMax,prevMax,bw,e.perSide,_fbIsLift(e),_fbIsStrength(e))}
       </div>
       <input type="text" value="${esc(e.notes||'')}" placeholder="Notes (grip, edge, feel…)" style="width:100%;padding:6px 8px;font-size:12px" onchange="fbExField(${i},'notes',this.value)">
     </div>`;
@@ -12312,6 +12347,7 @@ function _fbLastPerSide(name){
 // Total hangs in a session, honouring per side.
 function fbHangCount(sess){
   return (sess&&sess.exercises||[]).reduce((a,e)=>{
+    if(_fbIsStrength(e))return a;              // strength isn't a hang or lift
     const n=parseFloat(e.sets)||0;
     return a+n*(e.perSide?2:1);
   },0);
@@ -12370,8 +12406,27 @@ function openFBAddExercise(){
       <span>🤌 ${esc(p.name)}</span>
       <span class="text-xxs-muted">${p.sets}×${p.reps}×${p.time}s · ${esc(p.restRep)}/${esc(p.restSet)}</span>
     </button>`).join('')}
-    <button class="btn btn-ghost btn-block" style="text-align:left" onclick="addFBCustomExercise()">➕ New exercise…</button>
+    <div style="font-size:11px;color:var(--muted);font-weight:600;margin:10px 0 4px">💪 FROM THE GYM LIBRARY (counts as strength)</div>
+    <select onchange="if(this.value){addFBStrengthExercise(this.value);this.value=''}" style="width:100%;font-size:13px;margin-bottom:6px">${_fbGymLibOptions()}</select>
+    <button class="btn btn-ghost btn-block" style="text-align:left" onclick="addFBCustomExercise()">➕ New hang/lift exercise…</button>
   </div>`;
+}
+// Gym-library exercises offered inside the fingerboard picker, grouped by area.
+function _fbGymLibOptions(){
+  const byCat={};
+  EXERCISES.filter(function(e){return e&&e.cat&&!e.hidden&&!e.deleted&&!e.cardio&&!e.cat.startsWith('CG')&&e.cat!=='Warm-up'&&e.cat!=='Stretching'&&e.cat!=='Impact';})
+    .forEach(function(e){(byCat[e.cat]||(byCat[e.cat]=[])).push(e);});
+  let html='<option value="">＋ Add a gym exercise…</option>';
+  Object.keys(byCat).forEach(function(c){
+    html+='<optgroup label="'+esc(c)+'">'+byCat[c].sort(function(a,b){return a.name.localeCompare(b.name)})
+      .map(function(e){return '<option value="'+esc(e.name)+'">'+(e.custom?'★ ':'')+esc(e.name)+'</option>'}).join('')+'</optgroup>';
+  });
+  return html;
+}
+function addFBStrengthExercise(name){
+  const ex=EXERCISES.find(function(e){return e&&e.name===name});if(!ex)return;
+  _pushFBEntry({name:ex.name,sets:parseInt(ex.sets)||3,reps:ex.reps||'8',time:'',
+    restRep:ex.rest||"2'",restSet:ex.rest||"2'",perSide:exDefaultPerSide(ex.name)},false,{fbStrength:true,cat:ex.cat});
 }
 function addFBExercise(idx){
   const p=_fbAllPresets()[idx];if(!p)return;
@@ -12482,15 +12537,17 @@ function renderFBTemplates(){
     '<div class="text-xxs-muted" style="margin-top:8px">Templates store the exercises and sets — the loads come from the last time you did each one, so they never go stale.</div></div>';
 }
 
-function _pushFBEntry(p,fromTemplate){
+function _pushFBEntry(p,fromTemplate,extra){
   const n=p.sets||5;
   const prev=_fbLastLoads(p.name,n);
   const side=p.perSide!==undefined?!!p.perSide:_fbLastPerSide(p.name);
-  fbSession.exercises.push({
-    name:p.name,sets:n,reps:p.reps||1,time:p.time||7,
+  const entry={
+    name:p.name,sets:n,reps:p.reps||1,time:(p.time!==undefined?p.time:7),
     restRep:p.restRep||"3'",restSet:p.restSet||"5'",perSide:side,
     loads:prev?prev.loads:Array(n).fill(''),done:Array(n).fill(false),rpe:'',notes:''
-  });
+  };
+  if(extra&&extra.fbStrength){entry.fbStrength=true;if(extra.cat)entry.cat=extra.cat;}
+  fbSession.exercises.push(entry);
   if(prev&&!fromTemplate)toast('Loads from '+fmtDate(prev.date));
   document.getElementById('fb-ex-picker').innerHTML='';
   markDirty('fb');renderFBExercises();
@@ -12629,7 +12686,7 @@ function showFBSessionDetail(id){
       </div>
       <div class="text-xs-muted" style="margin-bottom:4px">${e.sets}×${e.reps}×${e.time}s · rest ${esc(e.restRep||'')}/${esc(e.restSet||'')}${e.rpe?` · RPE ${esc(String(e.rpe))}/10`:''}</div>
       <div style="font-size:12px;margin-bottom:4px">${setStr}</div>
-      <div style="display:flex;gap:4px;flex-wrap:wrap">${_fbChips(dm,prevMax,bw,e.perSide,_fbIsLift(e))}</div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap">${_fbChips(dm,prevMax,bw,e.perSide,_fbIsLift(e),_fbIsStrength(e))}</div>
       ${e.notes?`<div class="text-xs-muted" style="margin-top:4px">${esc(e.notes)}</div>`:''}
     </div>`;
   }).join('');
