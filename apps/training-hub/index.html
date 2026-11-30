@@ -5813,7 +5813,7 @@ function renderSetsPerMuscle(){
 
   // Fingers: its own row, its own unit (hangs), no target - see fbHangsByWeek.
   const fingerRow=hangTot?`<div style="display:flex;align-items:center;gap:6px;margin-top:10px;padding-top:8px;border-top:1px solid var(--border,#30363d)">
-      <div style="width:84px;flex-shrink:0;font-size:12px;font-weight:600">Fingers<div class="text-xxs-muted" style="font-weight:400">hangs</div></div>
+      <div style="width:84px;flex-shrink:0;font-size:12px;font-weight:600">Fingers<div class="text-xxs-muted" style="font-weight:400">hangs &amp; lifts</div></div>
       <div style="flex:1;display:flex">${weeks.map((w,i)=>{
         const v=hangs[w]||0;
         const mx=Math.max.apply(null,weeks.map(x=>hangs[x]||0).concat([1]));
@@ -5986,6 +5986,7 @@ function buildGymReport(from,to){
       if(!(parseFloat(e.intensity)>0))noPct++;
     });
   });
+  R.fbProg=_fbReportProg(from,to);
   const tmplUse={};
   all.forEach(function(x){
     const n=(x.fromTemplate&&x.fromTemplate.name)?x.fromTemplate.name:null;
@@ -6432,11 +6433,58 @@ function renderGymReport(){
 
   const exportBtn='<button class="btn btn-gym" style="width:100%;margin-bottom:16px" onclick="exportGymReport()">📄 Export as PDF</button>';
 
-  el.innerHTML=head+headlines+overview+strip+muscles+balance+progression+extras+savedHtml+exportBtn;
+  const fbCard=_fbReportCardHtml(R.fbProg||[]);
+  el.innerHTML=head+headlines+overview+strip+muscles+balance+progression+fbCard+extras+savedHtml+exportBtn;
 }
 
 // PDF via print — same approach as the tennis scoresheet and the monthly report
 // (no library, keeps the single-file no-CDN architecture).
+// Fingerboard progression over the report period: Day Max per exercise,
+// first/latest/best, with the hang %BM or lift grip from the latest entry.
+function _fbReportProg(from,to){
+  const byName={};
+  DB.fbSessions().filter(function(s){return s&&s.fbv===2&&s.date&&s.date>=from&&s.date<=to})
+    .sort(function(a,b){return a.date.localeCompare(b.date)})
+    .forEach(function(s){
+      const bw=parseFloat(s.bodyWeight)||null;
+      (s.exercises||[]).forEach(function(e){
+        const dm=_fbDayMax(e);if(dm===null)return;
+        const o=byName[e.name]||(byName[e.name]={name:e.name,n:0,first:null,last:null,best:null,
+          perSide:e.perSide,isLift:_fbIsLift(e),lastBw:bw,bestBw:bw});
+        o.n++;
+        if(o.first===null)o.first=dm;
+        o.last=dm;o.lastBw=bw;o.perSide=e.perSide;o.isLift=_fbIsLift(e);
+        if(o.best===null||dm>o.best){o.best=dm;o.bestBw=bw;}
+      });
+    });
+  return Object.keys(byName).map(function(k){
+    const o=byName[k];
+    o.chg=(o.first!=null&&o.first!==0)?Math.round((o.last-o.first)/Math.abs(o.first)*100):0;
+    o.metric=o.isLift
+      ?(function(){const g=_fbGripPct(o.bestBw,o.best,o.perSide);return g?g.combined+'% BW':''})()
+      :(function(){const p=_fbPctBM(o.bestBw,o.best,o.perSide);return p!=null?p+'% BM/hand':''})();
+    return o;
+  }).sort(function(a,b){return b.n-a.n});
+}
+function _fbReportCardHtml(fb){
+  if(!fb.length)return '';
+  return '<div class="card" style="margin-bottom:12px">'+
+    '<div class="card-title">🤌 Fingerboard progression</div>'+
+    '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">'+
+    '<tr style="text-align:left;color:var(--muted)"><th style="padding:4px 2px">Exercise</th><th class="n">First</th><th class="n">Latest</th><th class="n">Best</th><th class="n">vs BW</th><th class="n">Chg</th></tr>'+
+    fb.map(function(p){
+      const col=p.chg>=5?'#2ea043':(p.chg<=-5?'#f85149':'var(--muted)');
+      return '<tr style="border-top:1px solid var(--border,#30363d)">'+
+        '<td style="padding:5px 2px"><div style="font-weight:600">'+_esc(p.name)+'</div><div class="text-xxs-muted">'+p.n+' sessions'+(p.isLift?' · lift':'')+'</div></td>'+
+        '<td class="n" style="text-align:center">'+_fbSigned(p.first)+'</td>'+
+        '<td class="n" style="text-align:center">'+_fbSigned(p.last)+'</td>'+
+        '<td class="n" style="text-align:center">'+_fbSigned(p.best)+'</td>'+
+        '<td class="n" style="text-align:center;font-size:11px">'+_esc(p.metric)+'</td>'+
+        '<td class="n" style="text-align:center;color:'+col+';font-weight:700">'+(p.chg>0?'+':'')+p.chg+'%</td></tr>';
+    }).join('')+'</table></div>'+
+    '<div class="text-xxs-muted" style="margin-top:8px;line-height:1.5">Day Max load (kg added, negative = assisted). Hangs show per-hand %BM, lifts show combined grip as %BW. Change is first→latest in the period. Fingerboard only — climbing isn\'t counted.</div>'+
+  '</div>';
+}
 function exportGymReport(){
   if(!_reportCur){toast('Nothing to export');return;}
   const R=_reportCur,o=R.overview;
@@ -6456,6 +6504,10 @@ function exportGymReport(){
     '<table><tr><th>Muscle</th><th class="n">Sets</th><th class="n">Target</th><th class="n">%</th></tr>'+mus+'</table>'+
     '<h2>Strength progression</h2>'+
     '<table><tr><th>Exercise</th><th class="n">Sessions</th><th class="n">First</th><th class="n">Latest</th><th class="n">Best</th><th class="n">Change</th></tr>'+rows+'</table>'+
+    ((R.fbProg&&R.fbProg.length)?('<h2>Fingerboard progression</h2>'+
+      '<table><tr><th>Exercise</th><th class="n">Sessions</th><th class="n">First</th><th class="n">Latest</th><th class="n">Best</th><th class="n">vs BW</th><th class="n">Change</th></tr>'+
+      R.fbProg.map(function(p){return '<tr><td>'+_esc(p.name)+(p.isLift?' (lift)':'')+'</td><td class="n">'+p.n+'</td><td class="n">'+_fbSigned(p.first)+'</td><td class="n">'+_fbSigned(p.last)+'</td><td class="n">'+_fbSigned(p.best)+'</td><td class="n">'+_esc(p.metric)+'</td><td class="n">'+(p.chg>0?'+':'')+p.chg+'%</td></tr>'}).join('')+
+      '</table>'):'')+
     '<div class="pr-foot">Estimated 1RM (Epley) from weight × reps — an estimate, not a tested max. '+
     (R.excluded.length?'Excluded from progression: '+R.excluded.map(x=>_esc(x.name)).join(', ')+' — '+_esc(R.excluded[0].why)+'.':'')+'</div>'+
     '</div>';
@@ -12586,7 +12638,8 @@ function showFBSessionDetail(id){
     <button class="btn btn-gym" style="flex:1" onclick="editFBSession('${s.id}')">✏️ Edit Session</button>
     <button class="btn btn-ghost" style="flex:1;color:var(--red)" onclick="deleteFBSession('${s.id}')">🗑 Delete</button>
   </div>
-  <button class="btn btn-ghost btn-block" style="margin-top:8px" onclick="saveFBSessionAsTemplate('${s.id}')">⭐ Save as template</button>`;
+  <button class="btn btn-ghost btn-block" style="margin-top:8px" onclick="saveFBSessionAsTemplate('${s.id}')">⭐ Save as template</button>
+  <button class="btn btn-ghost btn-block" style="margin-top:8px" onclick="exportSessionPdf('fb','${s.id}')">📄 Export PDF</button>`;
   document.getElementById('session-detail-content').innerHTML=html+'<div style="height:8px"></div>';
   openModal('modal-session-detail');
 }
@@ -17456,13 +17509,37 @@ function climbSessionPdfHtml(s){
       (moves?' · '+moves+' route moves':'')+(board?' · '+board+' board moves':'')+'</p>'+
     (s.notes?'<p>'+_pdfEsc(s.notes)+'</p>':'');
 }
+function fbSessionPdfHtml(s){
+  const head=[];
+  if(s.durationMins){const h=Math.floor(s.durationMins/60),m=s.durationMins%60;head.push((h?h+'h ':'')+m+' min');}
+  if(s.startTime&&s.endTime)head.push(_pdfEsc(s.startTime)+'–'+_pdfEsc(s.endTime));
+  if(s.bodyWeight)head.push(_pdfEsc(s.bodyWeight)+' kg BW');
+  if(s.rpe)head.push('RPE '+_pdfEsc(s.rpe));
+  const rows=(s.exercises||[]).map(function(e){
+    const dm=_fbDayMax(e);
+    const loads=(e.loads||[]).filter(function(v){return String(v).trim()!==''}).map(function(v){return _pdfEsc(v)}).join(', ');
+    let metric='';
+    if(dm!=null){
+      if(_fbIsLift(e)){const g=_fbGripPct(s.bodyWeight,dm,e.perSide);if(g)metric=g.combined+'% BW grip · '+g.perHand+'%/hand';}
+      else{const p=_fbPctBM(s.bodyWeight,dm,e.perSide);if(p!=null)metric=p+'% BM/hand';}
+    }
+    return _pdfRow([_pdfEsc(e.name),
+      _pdfEsc(e.sets)+'×'+_pdfEsc(e.reps)+'×'+_pdfEsc(e.time)+'s'+(e.perSide?' /side':''),
+      dm!=null?_fbSigned(dm)+' kg':'', metric, loads,
+      (e.rpe?'RPE '+_pdfEsc(e.rpe):''), _pdfEsc(e.notes||'')]);
+  }).join('');
+  return '<h1>Fingerboard session — '+_pdfEsc(fmtDate(s.date))+'</h1>'+
+    (head.length?'<p>'+head.join(' · ')+'</p>':'')+
+    '<table>'+_pdfRow(['Exercise','Sets×reps×time','Day Max','vs bodyweight','Per-set loads','RPE','Notes'],'th')+rows+'</table>'+
+    '<p>'+(s.exercises||[]).length+' exercises</p>';
+}
 function exportSessionPdf(type,id){
-  const list=type==='gym'?DB.gymSessions():DB.climbSessions();
+  const list=type==='gym'?DB.gymSessions():(type==='fb'?DB.fbSessions():DB.climbSessions());
   const s=list.find(function(x){return String(x.id)===String(id)});
   if(!s){toast('Session not found');return;}
   const root=document.getElementById('print-root');
   if(!root){toast('Cannot print from here');return;}
-  try{root.innerHTML=(type==='gym')?gymSessionPdfHtml(s):climbSessionPdfHtml(s);}
+  try{root.innerHTML=(type==='gym')?gymSessionPdfHtml(s):(type==='fb'?fbSessionPdfHtml(s):climbSessionPdfHtml(s));}
   catch(e){toast('Could not build the PDF');root.innerHTML='';return;}
   const restore=function(){root.innerHTML='';window.removeEventListener('afterprint',restore);};
   window.addEventListener('afterprint',restore);
