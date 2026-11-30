@@ -5235,13 +5235,23 @@ function exBone(name,cat){
 }
 // Impact counts as a dose through strain RATE, not through % 1RM — a landing has
 // no intensity field and does not need one.
-function _boneSetIsHard(e){
+const TIBIA_DOSE_FACTOR=1.2;   // standing calf: bodyweight + added ≥ 1.2× BW counts as a dose
+function _boneSetIsHard(e,bw,bone){
   if(_impactHas(e))return true;
+  // Axial, tibia-only work (standing calf raise): absolute load, not %1RM.
+  if(bone&&bone.axial&&Array.isArray(bone.sites)&&bone.sites.length===1&&bone.sites[0]==='tibia'){
+    const b=parseFloat(bw);
+    if(!isNaN(b)&&b>0){
+      const added=parseFloat(_normalizeKgInput(e&&e.weight!=null?String(e.weight):''));
+      const load=b+(isNaN(added)?0:added);
+      if(load>=TIBIA_DOSE_FACTOR*b)return true;
+    }
+  }
   const p=parseFloat(e&&e.intensity);
   return !isNaN(p)&&p>=BONE_DOSE_PCT;
 }
 // {site:{sets,hard,axial,axialHard,contacts}} for one session's exercises
-function calcBoneLoad(exercises){
+function calcBoneLoad(exercises,bw){
   const out={};
   (exercises||[]).forEach(function(e){
     if(!e||!e.name||e.type==='cardio'||e.cat==='Warm-up'||e.cat==='Stretching')return;
@@ -5252,7 +5262,7 @@ function calcBoneLoad(exercises){
     const sets=imp?0:(parseFloat(e.sets)||0);
     const contacts=imp?_impactContactsOf(e):0;
     if(!sets&&!contacts)return;
-    const hard=_boneSetIsHard(e);
+    const hard=_boneSetIsHard(e,bw,b);
     b.sites.forEach(function(si){
       const o=out[si]||(out[si]={sets:0,hard:0,axial:0,axialHard:0,axialHardCapped:0,contacts:0});
       o.sets+=sets;o.contacts+=contacts;
@@ -5266,7 +5276,7 @@ function boneLoadByWeek(){
   const out={};
   DB.gymSessions().forEach(function(s){
     const k=_weekKey(s.date);if(!k)return;
-    const m=calcBoneLoad(s.exercises);
+    const m=calcBoneLoad(s.exercises,s.bodyWeight);
     if(!out[k])out[k]={};
     Object.entries(m).forEach(function(kv){
       const o=out[k][kv[0]]||(out[k][kv[0]]={sets:0,hard:0,axial:0,axialHard:0,axialHardCapped:0,contacts:0});
@@ -5695,7 +5705,7 @@ function renderBoneLoad(){
     '<div class="text-xxs-muted" style="margin-top:8px;line-height:1.5">'+
       'Bone-loading <b>potential</b>, not a measured score — no trial ranks single exercises by bone density. '+
       'Bone adapts only where it is loaded, so each site is judged on its own: <b>axial</b> means the load passes through it standing, '+
-      'and a set counts as a dose at <b>'+BONE_DOSE_PCT+'% 1RM or above</b> (the research uses 5 reps above 85%). '+
+      'and a set counts as a dose at <b>'+BONE_DOSE_PCT+'% 1RM or above</b> (the research uses 5 reps above 85%). '+'Standing calf raises are judged differently — by total load through the shin (your bodyweight + the weight on the machine), since that is what the tibia actually feels, not the % of your calf max. '+
       'Impact counts through speed of loading, not %, so contacts have no threshold. '+
       '<b>Load-capped</b> marks a lift limited by something other than the site — held dumbbells, a sling, bodyweight: '+
       'its % is relative to a grip- or bodyweight-limited 1RM, so 85% there is not 85% of what a barbell would put through your spine. '+
