@@ -12126,13 +12126,25 @@ function _fbPrevDayMax(name,excludeSessionId){
   return maxes.length?Math.max(...maxes):null;
 }
 function _fbSigned(n){const r=Math.round(n*100)/100;return (r>0?'+':'')+r;}
+// Per-hand load as a % of bodyweight. Two-arm hangs share the whole-body load
+// (bw+added) between both hands; a one-arm hang (perSide) loads one hand with all
+// of it. So a true one-arm hang reads ~2x a two-arm hang at the same total — the
+// honest comparison. Legacy entries with no flag are treated as two-arm.
+function _fbPctBM(bw,dayMax,perSide){
+  const b=parseFloat(bw);
+  if(isNaN(b)||b<=0||dayMax==null)return null;
+  const total=b+dayMax;                 // whole-body hanging load, kg
+  const perHand=perSide?total:total/2;  // one hand holds all vs two hands share
+  return Math.round(perHand/b*100);
+}
 function _fbBW(){const v=parseFloat(_normalizeKgInput(document.getElementById('fb-bw').value));return isNaN(v)?null:v;}
-function _fbChips(dayMax,prevMax,bw){
+function _fbChips(dayMax,prevMax,bw,perSide){
   const chips=[];
   if(dayMax===null)return '';
   chips.push(`<span class="meta-pill weight">Day Max ${_fbSigned(dayMax)} kg</span>`);
   if(prevMax)chips.push(`<span class="meta-pill intensity">${Math.round(dayMax/prevMax*100)}% of last (${_fbSigned(prevMax)})</span>`);
-  if(bw)chips.push(`<span class="meta-pill">${Math.round((bw+dayMax)/bw*100)}% BM</span>`);
+  const pb=_fbPctBM(bw,dayMax,perSide);
+  if(pb!=null)chips.push(`<span class="meta-pill">${pb}% BM/hand</span>`);
   return chips.join('');
 }
 
@@ -12186,7 +12198,7 @@ function renderFBExercises(){
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
         <span style="font-size:10px;color:var(--muted);font-weight:600">RPE</span>
         <input type="text" inputmode="numeric" value="${e.rpe??''}" placeholder="8" style="width:40px;text-align:center;padding:6px 2px;font-size:13px" onchange="fbExField(${i},'rpe',this.value)"><span style="font-size:11px;color:var(--muted)">/10</span>
-        ${_fbChips(dayMax,prevMax,bw)}
+        ${_fbChips(dayMax,prevMax,bw,e.perSide)}
       </div>
       <input type="text" value="${esc(e.notes||'')}" placeholder="Notes (grip, edge, feel…)" style="width:100%;padding:6px 8px;font-size:12px" onchange="fbExField(${i},'notes',this.value)">
     </div>`;
@@ -12535,7 +12547,7 @@ function showFBSessionDetail(id){
       </div>
       <div class="text-xs-muted" style="margin-bottom:4px">${e.sets}×${e.reps}×${e.time}s · rest ${esc(e.restRep||'')}/${esc(e.restSet||'')}${e.rpe?` · RPE ${esc(String(e.rpe))}/10`:''}</div>
       <div style="font-size:12px;margin-bottom:4px">${setStr}</div>
-      <div style="display:flex;gap:4px;flex-wrap:wrap">${_fbChips(dm,prevMax,bw)}</div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap">${_fbChips(dm,prevMax,bw,e.perSide)}</div>
       ${e.notes?`<div class="text-xs-muted" style="margin-top:4px">${esc(e.notes)}</div>`:''}
     </div>`;
   }).join('');
@@ -12732,11 +12744,11 @@ function renderFBProgress(){
     sessions.forEach(s=>{
       s.exercises.filter(e=>e.name===name).forEach(e=>{
         const dm=_fbDayMax(e);
-        if(dm!==null&&(best===null||dm>best.dm))best={dm,date:s.date,bw:parseFloat(s.bodyWeight)||null};
+        if(dm!==null&&(best===null||dm>best.dm))best={dm,date:s.date,bw:parseFloat(s.bodyWeight)||null,perSide:e.perSide};
       });
     });
     if(!best)return '';
-    const bmStr=best.bw?` · ${Math.round((best.bw+best.dm)/best.bw*100)}% BM`:'';
+    const _pb=_fbPctBM(best.bw,best.dm,best.perSide);const bmStr=_pb!=null?` · ${_pb}% BM/hand`:'';
     return `<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px">
       <span style="font-weight:600">${esc(name)}</span>
       <span><span style="color:var(--gym);font-weight:700">${_fbSigned(best.dm)} kg</span><span style="color:var(--muted)">${bmStr} · ${fmtDate(best.date)}</span></span>
@@ -12752,7 +12764,7 @@ function renderFBProgression(){
   _fbV2Sessions().forEach(s=>{
     s.exercises.filter(e=>e.name===name).forEach(e=>{
       const dm=_fbDayMax(e);
-      if(dm!==null)pts.push({date:s.date,dm,bw:parseFloat(s.bodyWeight)||null,sets:e.sets,reps:e.reps,time:e.time,rpe:e.rpe});
+      if(dm!==null)pts.push({date:s.date,dm,bw:parseFloat(s.bodyWeight)||null,perSide:e.perSide,sets:e.sets,reps:e.reps,time:e.time,rpe:e.rpe});
     });
   });
   pts.sort((a,b)=>(a.date||'').localeCompare(b.date||''));
@@ -12762,7 +12774,7 @@ function renderFBProgression(){
   const lo=Math.min(...vals),hi=Math.max(...vals);
   el.innerHTML=pts.map(p=>{
     const pct=hi===lo?100:Math.round(15+((p.dm-lo)/(hi-lo))*85);
-    const bmStr=p.bw?` · ${Math.round((p.bw+p.dm)/p.bw*100)}% BM`:'';
+    const _pb=_fbPctBM(p.bw,p.dm,p.perSide);const bmStr=_pb!=null?` · ${_pb}% BM/hand`:'';
     return `<div style="margin-bottom:10px">
       <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px">
         <span style="font-weight:600">${fmtDate(p.date)}</span>
