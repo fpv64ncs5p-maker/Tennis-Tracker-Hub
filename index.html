@@ -12130,6 +12130,23 @@ function _fbSigned(n){const r=Math.round(n*100)/100;return (r>0?'+':'')+r;}
 // (bw+added) between both hands; a one-arm hang (perSide) loads one hand with all
 // of it. So a true one-arm hang reads ~2x a two-arm hang at the same total — the
 // honest comparison. Legacy entries with no flag are treated as two-arm.
+// name guess for a weight-lift (pinch / block / ball / roll). An explicit
+// e.fbLift wins; MS Load Straight and the hangs fall through to false.
+const FB_LIFT_RE=/pinch|wood(en)?\s*ball|\bball\b|block|finger\s*roll|\broll\b|\blift\b/i;
+function _fbIsLift(e){
+  if(e&&e.fbLift!==undefined)return !!e.fbLift;
+  return !!(e&&e.name&&FB_LIFT_RE.test(e.name));
+}
+// Grip strength as a fraction of bodyweight. For a per-side lift the logged kg is
+// ONE hand, so both hands = 2x; a two-hand lift already is both. 100% combined =
+// you can grip your own bodyweight with both hands; per-hand is the one-arm number.
+function _fbGripPct(bw,dayMax,perSide){
+  const b=parseFloat(bw);
+  if(isNaN(b)||b<=0||dayMax==null)return null;
+  const combined=perSide?dayMax*2:dayMax;
+  const perHand=perSide?dayMax:dayMax/2;
+  return {combined:Math.round(combined/b*100),perHand:Math.round(perHand/b*100)};
+}
 function _fbPctBM(bw,dayMax,perSide){
   const b=parseFloat(bw);
   if(isNaN(b)||b<=0||dayMax==null)return null;
@@ -12138,13 +12155,18 @@ function _fbPctBM(bw,dayMax,perSide){
   return Math.round(perHand/b*100);
 }
 function _fbBW(){const v=parseFloat(_normalizeKgInput(document.getElementById('fb-bw').value));return isNaN(v)?null:v;}
-function _fbChips(dayMax,prevMax,bw,perSide){
+function _fbChips(dayMax,prevMax,bw,perSide,isLift){
   const chips=[];
   if(dayMax===null)return '';
   chips.push(`<span class="meta-pill weight">Day Max ${_fbSigned(dayMax)} kg</span>`);
   if(prevMax)chips.push(`<span class="meta-pill intensity">${Math.round(dayMax/prevMax*100)}% of last (${_fbSigned(prevMax)})</span>`);
-  const pb=_fbPctBM(bw,dayMax,perSide);
-  if(pb!=null)chips.push(`<span class="meta-pill">${pb}% BM/hand</span>`);
+  if(isLift){
+    const g=_fbGripPct(bw,dayMax,perSide);
+    if(g)chips.push(`<span class="meta-pill">${g.combined}% BW grip · ${g.perHand}%/hand</span>`);
+  }else{
+    const pb=_fbPctBM(bw,dayMax,perSide);
+    if(pb!=null)chips.push(`<span class="meta-pill">${pb}% BM/hand</span>`);
+  }
   return chips.join('');
 }
 
@@ -12186,6 +12208,9 @@ function renderFBExercises(){
         <label style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--muted);align-self:flex-end;padding-bottom:6px;cursor:pointer">
           <input type="checkbox" ${e.perSide?'checked':''} onchange="fbExSide(${i},this.checked)" style="width:15px;height:15px">Per side (L + R)
         </label>
+        <label style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--muted);align-self:flex-end;padding-bottom:6px;cursor:pointer">
+          <input type="checkbox" ${_fbIsLift(e)?'checked':''} onchange="fbExLift(${i},this.checked)" style="width:15px;height:15px">Weight lift (not a hang)
+        </label>
       </div>
       ${e.perSide?`<div class="text-xxs-muted" style="margin:-4px 0 8px">${e.sets} × /side — counts as ${(parseFloat(e.sets)||0)*2} hangs</div>`:''}
       <div style="font-size:10px;color:var(--muted);font-weight:600;margin-bottom:4px">LOAD PER SET (±KG) · TAP DOT WHEN DONE</div>
@@ -12198,7 +12223,7 @@ function renderFBExercises(){
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
         <span style="font-size:10px;color:var(--muted);font-weight:600">RPE</span>
         <input type="text" inputmode="numeric" value="${e.rpe??''}" placeholder="8" style="width:40px;text-align:center;padding:6px 2px;font-size:13px" onchange="fbExField(${i},'rpe',this.value)"><span style="font-size:11px;color:var(--muted)">/10</span>
-        ${_fbChips(dayMax,prevMax,bw,e.perSide)}
+        ${_fbChips(dayMax,prevMax,bw,e.perSide,_fbIsLift(e))}
       </div>
       <input type="text" value="${esc(e.notes||'')}" placeholder="Notes (grip, edge, feel…)" style="width:100%;padding:6px 8px;font-size:12px" onchange="fbExField(${i},'notes',this.value)">
     </div>`;
@@ -12212,6 +12237,11 @@ function renderFBExercises(){
 // session was 36 logged / 72 actual. Any volume count built on top of that
 // would have been silently wrong by 2x, so the flag comes first.
 // Day Max is unaffected either way: it is a max load, not a count.
+function fbExLift(i,on){
+  const e=fbSession.exercises[i];if(!e)return;
+  e.fbLift=!!on;
+  markDirty('fb');renderFBExercises();
+}
 function fbExSide(i,on){
   const e=fbSession.exercises[i];if(!e)return;
   e.perSide=!!on;
@@ -12547,7 +12577,7 @@ function showFBSessionDetail(id){
       </div>
       <div class="text-xs-muted" style="margin-bottom:4px">${e.sets}×${e.reps}×${e.time}s · rest ${esc(e.restRep||'')}/${esc(e.restSet||'')}${e.rpe?` · RPE ${esc(String(e.rpe))}/10`:''}</div>
       <div style="font-size:12px;margin-bottom:4px">${setStr}</div>
-      <div style="display:flex;gap:4px;flex-wrap:wrap">${_fbChips(dm,prevMax,bw,e.perSide)}</div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap">${_fbChips(dm,prevMax,bw,e.perSide,_fbIsLift(e))}</div>
       ${e.notes?`<div class="text-xs-muted" style="margin-top:4px">${esc(e.notes)}</div>`:''}
     </div>`;
   }).join('');
@@ -12617,6 +12647,11 @@ function cancelFBEdit(){
 
 // ── Edit one exercise inside History (Option B) ────────
 // perSide arrives from a checkbox, so keep it boolean and redraw for the hint line
+function _fbHistEdLift(on){
+  if(!_fbHistEdit||!_fbHistEdit.e)return;
+  _fbHistEdit.e.fbLift=!!on;
+  _fbHistEditRerender();
+}
 function _fbHistEdSide(on){
   if(!_fbHistEdit||!_fbHistEdit.e)return;
   _fbHistEdit.e.perSide=!!on;
@@ -12650,6 +12685,9 @@ function _renderFBHistEdit(s){
     ${_fbHistIn('RPE /10','rpe',e.rpe,50,'numeric')}
     <label style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--muted);align-self:flex-end;padding-bottom:6px;cursor:pointer">
       <input type="checkbox" ${e.perSide?'checked':''} onchange="_fbHistEdSide(this.checked)" style="width:15px;height:15px">Per side (L + R)
+    </label>
+    <label style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--muted);align-self:flex-end;padding-bottom:6px;cursor:pointer">
+      <input type="checkbox" ${_fbIsLift(e)?'checked':''} onchange="_fbHistEdLift(this.checked)" style="width:15px;height:15px">Weight lift (not a hang)
     </label>
   </div>
   ${e.perSide?`<div class="text-xxs-muted" style="margin:-4px 0 10px">${e.sets} × /side — counts as ${(parseFloat(e.sets)||0)*2} hangs</div>`:''}
@@ -12744,11 +12782,13 @@ function renderFBProgress(){
     sessions.forEach(s=>{
       s.exercises.filter(e=>e.name===name).forEach(e=>{
         const dm=_fbDayMax(e);
-        if(dm!==null&&(best===null||dm>best.dm))best={dm,date:s.date,bw:parseFloat(s.bodyWeight)||null,perSide:e.perSide};
+        if(dm!==null&&(best===null||dm>best.dm))best={dm,date:s.date,bw:parseFloat(s.bodyWeight)||null,perSide:e.perSide,isLift:_fbIsLift(e)};
       });
     });
     if(!best)return '';
-    const _pb=_fbPctBM(best.bw,best.dm,best.perSide);const bmStr=_pb!=null?` · ${_pb}% BM/hand`:'';
+    let bmStr='';
+    if(best.isLift){const _g=_fbGripPct(best.bw,best.dm,best.perSide);if(_g)bmStr=` · ${_g.combined}% BW grip`;}
+    else{const _pb=_fbPctBM(best.bw,best.dm,best.perSide);if(_pb!=null)bmStr=` · ${_pb}% BM/hand`;}
     return `<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px">
       <span style="font-weight:600">${esc(name)}</span>
       <span><span style="color:var(--gym);font-weight:700">${_fbSigned(best.dm)} kg</span><span style="color:var(--muted)">${bmStr} · ${fmtDate(best.date)}</span></span>
@@ -12764,7 +12804,7 @@ function renderFBProgression(){
   _fbV2Sessions().forEach(s=>{
     s.exercises.filter(e=>e.name===name).forEach(e=>{
       const dm=_fbDayMax(e);
-      if(dm!==null)pts.push({date:s.date,dm,bw:parseFloat(s.bodyWeight)||null,perSide:e.perSide,sets:e.sets,reps:e.reps,time:e.time,rpe:e.rpe});
+      if(dm!==null)pts.push({date:s.date,dm,bw:parseFloat(s.bodyWeight)||null,perSide:e.perSide,isLift:_fbIsLift(e),sets:e.sets,reps:e.reps,time:e.time,rpe:e.rpe});
     });
   });
   pts.sort((a,b)=>(a.date||'').localeCompare(b.date||''));
@@ -12774,7 +12814,9 @@ function renderFBProgression(){
   const lo=Math.min(...vals),hi=Math.max(...vals);
   el.innerHTML=pts.map(p=>{
     const pct=hi===lo?100:Math.round(15+((p.dm-lo)/(hi-lo))*85);
-    const _pb=_fbPctBM(p.bw,p.dm,p.perSide);const bmStr=_pb!=null?` · ${_pb}% BM/hand`:'';
+    let bmStr='';
+    if(p.isLift){const _g=_fbGripPct(p.bw,p.dm,p.perSide);if(_g)bmStr=` · ${_g.combined}% BW grip`;}
+    else{const _pb=_fbPctBM(p.bw,p.dm,p.perSide);if(_pb!=null)bmStr=` · ${_pb}% BM/hand`;}
     return `<div style="margin-bottom:10px">
       <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px">
         <span style="font-weight:600">${fmtDate(p.date)}</span>
