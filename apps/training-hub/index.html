@@ -2065,10 +2065,10 @@ const SLING_INFO={
   'Sling Trainer Pec Flys':{pos:'forward',how:'Workbook "Fly": arms open wide and back together',ms:['pecs','delts']},
   'Sling Triceps Press':{pos:'forward',how:'Workbook "Triceps press / French curls": bend only at the elbows',ms:['triceps']},
   'Sling Superman':{pos:'forward',how:'Arms straight, let them go overhead as the body leans forward',ms:['abs','lats','delts']},
-  'Sling Trainer Ts':{pos:'backward',how:'Workbook "Upper back": pull the arms out to a T',ms:['delts','traps']},
-  'Sling Trainer Ys':{pos:'backward',how:'Workbook "Y Flyes": pull the arms up into a Y',ms:['delts','traps']},
+  'Sling Trainer Ts':{pos:'backward',how:'Workbook "Upper back": pull the arms out to a T',ms:['midback','delts']},
+  'Sling Trainer Ys':{pos:'backward',how:'Workbook "Y Flyes": pull the arms up into a Y',ms:['midback','delts']},
   'Sling External Rotation':{pos:'backward',how:'Elbows at shoulder height, rotate the forearms up',ms:['delts','traps']},
-  'Sling Reversed Pull-up':{pos:'backward',how:'Lie under the slings, body straight, pull the chest up',ms:['lats','traps','biceps'],alias:['reverse pull up','reversed pull up','reverse pull-up','reverse pull ups','reversed pull ups']},
+  'Sling Reversed Pull-up':{pos:'backward',how:'Lie under the slings, body straight, pull the chest up',ms:['lats','midback','biceps'],alias:['reverse pull up','reversed pull up','reverse pull-up','reverse pull ups','reversed pull ups']},
   'Sling One-arm Lat Pull':{pos:'backward',how:'One hand, lean back and pull — keep the hips square',ms:['lats','obliques'],side:true},
   'Sling Hammer Curl':{pos:'backward',how:'Thumbs up, curl the body towards the hands',ms:['biceps','forearms']},
   'Sling Plank (feet in slings)':{pos:'plank',how:'Forearms on the mat, feet in the slings, body straight',ms:['abs'],hold:true},
@@ -5204,8 +5204,8 @@ const EX_MUSCLES={
   'One-Arm Elbow & Side Plank':['abs','obliques'],
   'Sling Trainer "Marine Core"':['abs','obliques'],
   'Barbell Overhead Press':['delts','triceps'],'Barbell Floor Press':['pecs','triceps'],
-  'Barbell Bent-over Row':['lats','traps','biceps'],'Push-up':['pecs','triceps','delts'],
-  'Band Face Pull':['delts','traps'],'Reverse pull up':['lats','traps','biceps'],
+  'Barbell Bent-over Row':['lats','midback','biceps'],'Push-up':['pecs','triceps','delts'],
+  'Band Face Pull':['delts','midback'],'Reverse pull up':['lats','midback','biceps'],
   'Barbell Romanian Deadlift':['hamstrings','glutes','lowerback'],'Barbell Hip Thrust (step)':['glutes','hamstrings'],
   'Bulgarian Split Squat (step)':['quads','glutes'],'Copenhagen Plank (step)':['quads','obliques'],
   'Single-leg Calf Raise (step)':['calves'],
@@ -5219,19 +5219,19 @@ const EX_MUSCLES={
   'Barbell Deadlift':['hamstrings','glutes','lowerback'],
   'Barbell Squat':['quads','glutes','lowerback'],
   // Superior – No Machine
-  'Scapular Pull-up':['traps','lats'],
-  'ISO Scapular Pull':['traps','lats'],
-  '1-Arm Scap. Pull-up':['traps','lats'],
+  'Scapular Pull-up':['midback','lats'],
+  'ISO Scapular Pull':['midback','lats'],
+  '1-Arm Scap. Pull-up':['midback','lats'],
   'Pull-up':['lats','biceps'],
   'Pull-up + Weight':['lats','biceps'],
   // Superior – Machine
   'Lat Pulldown / Pull-up Bar':['lats','biceps'],
-  'Rear Deltoid N1':['delts','traps'],
-  'Fly Deltoid N2':['delts','traps'],
+  'Rear Deltoid N1':['delts','midback'],
+  'Fly Deltoid N2':['delts','midback'],
   'Shoulder Press':['delts','triceps'],
   'Chest Press':['pecs','triceps','delts'],
   'Cable Cross Over':['pecs'],
-  'Seated Row':['lats','traps','biceps'],
+  'Seated Row':['lats','midback','biceps'],
   'Shoulder Rotation':['delts'],
   'Biceps':['biceps'],
   'Seated Triceps Press':['triceps'],
@@ -5250,13 +5250,13 @@ const EX_MUSCLES={
   'Calfs Machine':['calves'],
 };
 Object.entries(SLING_INFO).forEach(([n,i])=>{if(!EX_MUSCLES[n]&&i.ms)EX_MUSCLES[n]=i.ms;});
-const MUSCLE_ZONE={pecs:'sup',delts:'sup',biceps:'sup',triceps:'sup',traps:'sup',lats:'sup',
+const MUSCLE_ZONE={pecs:'sup',delts:'sup',biceps:'sup',triceps:'sup',traps:'sup',lats:'sup',midback:'sup',
   abs:'cor',obliques:'cor',lowerback:'cor',
   quads:'inf',glutes:'inf',hamstrings:'inf',calves:'inf',forearms:'wri'};
 // Fallback for exercises not in EX_MUSCLES: light the whole category zone (old behaviour)
 const CAT_MUSCLES={
-  'Superior – Machine':['pecs','delts','biceps','triceps','traps','lats'],
-  'Superior – No Machine':['pecs','delts','biceps','triceps','traps','lats'],
+  'Superior – Machine':['pecs','delts','biceps','triceps','traps','lats','midback'],
+  'Superior – No Machine':['pecs','delts','biceps','triceps','traps','lats','midback'],
   'Core':['abs','obliques','lowerback'],
   'Inferior Members':['quads','glutes','hamstrings','calves'],
   'Rehab':['quads','glutes','hamstrings','calves'],
@@ -5447,7 +5447,7 @@ function boneVerdict(v){
   return {lv:'low',txt:_setsFmt(v.sets)+' sets, none at '+BONE_DOSE_PCT+'%+ — trained, not loaded'};
 }
 
-const MUSCLE_LABELS={pecs:'Chest',delts:'Shoulders',biceps:'Biceps',triceps:'Triceps',traps:'Traps',lats:'Lats',forearms:'Forearms',
+const MUSCLE_LABELS={pecs:'Chest',delts:'Shoulders',biceps:'Biceps',triceps:'Triceps',traps:'Traps',lats:'Lats',midback:'Mid back',forearms:'Forearms',
   abs:'Abs',obliques:'Obliques',lowerback:'Lower back',quads:'Quads',glutes:'Glutes',hamstrings:'Hamstrings',calves:'Calves'};
 const MUSCLE_GUESS=[
   [/jeff(erson)?\s*curl/i,['lowerback','hamstrings']],
@@ -5462,8 +5462,9 @@ const MUSCLE_GUESS=[
   [/adduct|copenhagen/i,['quads']],
   [/bench|chest|push[- ]?up|pec|floor\s*press|\bdips?\b/i,['pecs','triceps','delts']],
   [/overhead|shoulder\s*press|military|arnold|lateral\s*raise|front\s*raise/i,['delts','triceps']],
-  [/face\s*pull|rear\s*delt|reverse\s*fly|pull[- ]?apart/i,['delts','traps']],
-  [/\brows?\b|rowing\b(?!.*machine)|pull[- ]?ups?|chin[- ]?up|pull\s*down|\blats?\b|inverted/i,['lats','biceps','traps']],
+  [/face\s*pull|rear\s*delt|reverse\s*fly|pull[- ]?apart/i,['delts','midback']],
+  [/scapular|scap\.\s*pull|\bsling\s*trainer\s*[ty]s?\b/i,['midback','lats']],
+  [/\brows?\b|rowing\b(?!.*machine)|pull[- ]?ups?|chin[- ]?up|pull\s*down|\blats?\b|inverted/i,['lats','biceps','midback']],
   [/shrug|\btraps?\b/i,['traps']],
   [/tricep|skull/i,['triceps']],
   [/wrist|grip|forearm|finger/i,['forearms']],
@@ -5478,10 +5479,23 @@ function guessMuscles(name){
   return [...out];
 }
 // sourceOf → 'yours' | 'built-in' | 'guess' | 'category'
+// "Mid back" (rhomboids + mid/lower traps) was added 2026-12-04. Muscle tags Jo had already set by
+// hand (Seated Row, Fly Deltoid N2, ...) predate it, so for the movements below it is ADDED on top
+// of her tags - never replacing anything: as a main muscle for scapular / face-pull / rear-fly / Ts+Ys
+// work, as "also works" for rows.
+const MIDBACK_MAIN_RE=/scapular|scap\.\s*pull|face\s*pull|rear\s*delt|fly\s*deltoid|reverse\s*fly|sling\s*trainer\s*[ty]s?\b/i;
+const MIDBACK_ALSO_RE=/seated\s*row|low\s*row|bent[- ]?over\s*row|inverted\s*row|reverse(d)?\s*pull|\brow\b/i;
 function exMuscles(name,cat){
   const lib=EXERCISES.find(x=>x.name===name);
   const ms2=(lib&&Array.isArray(lib.muscles2))?lib.muscles2:[];
-  if(lib&&((Array.isArray(lib.muscles)&&lib.muscles.length)||ms2.length))return {ms:lib.muscles||[],ms2,src:'yours'};
+  if(lib&&((Array.isArray(lib.muscles)&&lib.muscles.length)||ms2.length)){
+    let ms=lib.muscles||[],m2=ms2;
+    if(!ms.includes('midback')&&!m2.includes('midback')){
+      if(MIDBACK_MAIN_RE.test(name||''))ms=[...ms,'midback'];
+      else if(MIDBACK_ALSO_RE.test(name||''))m2=[...m2,'midback'];
+    }
+    return {ms,ms2:m2,src:'yours'};
+  }
   if(EX_MUSCLES[name])return {ms:EX_MUSCLES[name],ms2:[],src:'built-in'};
   const g=guessMuscles(name);
   if(g.length)return {ms:g,ms2:[],src:'guess'};
@@ -5508,7 +5522,7 @@ function drawBodyDiagram(exercises){
   const zc={};ZONE_INFO.forEach(z=>zc[z.z]=z.col);
   // main = full colour · "also works" (secondary) = same colour, lighter
   const mc=m=>worked.has(m)?zc[MUSCLE_ZONE[m]]:worked2.has(m)?zc[MUSCLE_ZONE[m]]+'59':idle;
-  const c={};['pecs','delts','biceps','triceps','traps','lats','forearms','abs','obliques','lowerback','quads','glutes','hamstrings','calves'].forEach(m=>c[m]=mc(m));
+  const c={};['pecs','delts','biceps','triceps','traps','lats','midback','forearms','abs','obliques','lowerback','quads','glutes','hamstrings','calves'].forEach(m=>c[m]=mc(m));
   const zonesWorked=new Set([...worked,...worked2].map(m=>MUSCLE_ZONE[m]));
   const legend=ZONE_INFO.filter(z=>zonesWorked.has(z.z))
     .map(z=>`<span style="display:inline-flex;align-items:center;gap:3px;font-size:10px;color:var(--muted)"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${z.col}"></span>${z.label}</span>`)
@@ -5538,6 +5552,7 @@ function drawBodyDiagram(exercises){
   const backLeft=`
     <ellipse cx="-18" cy="29" rx="5" ry="3.8" transform="rotate(12,-18,29)" fill="${c.delts}" opacity=".92"/>
     <path d="M-16,32 Q-17,44 -14,56 Q-10,59 -6,56 Q-7,44 -11,33 Z" fill="${c.lats}" opacity=".88"/>
+    <path d="M-1,36 Q-6,35 -8,40 Q-8,47 -5,53 Q-3,54 -1,52 Z" fill="${c.midback}" opacity=".95"/>
     <ellipse cx="-21" cy="43" rx="2.8" ry="7" fill="${c.triceps}" opacity=".9"/>
     <ellipse cx="-21" cy="71" rx="2.8" ry="9" fill="${c.forearms}" opacity=".9"/>
     <rect x="-7" y="58" width="5" height="13" rx="2.5" fill="${c.lowerback}" opacity=".92"/>
@@ -6055,8 +6070,8 @@ function reportPeriods(){
 
 // Push/pull and front/back are read off the same muscle tags the body map uses.
 const REPORT_BALANCE=[
-  {label:'Push vs pull',a:['pecs','delts','triceps'],b:['lats','traps','biceps'],an:'push',bn:'pull'},
-  {label:'Upper vs lower',a:['pecs','delts','triceps','lats','traps','biceps','forearms'],
+  {label:'Push vs pull',a:['pecs','delts','triceps'],b:['lats','traps','midback','biceps'],an:'push',bn:'pull'},
+  {label:'Upper vs lower',a:['pecs','delts','triceps','lats','traps','midback','biceps','forearms'],
    b:['quads','hamstrings','glutes','calves'],an:'upper',bn:'lower'},
   {label:'Front vs back chain',a:['quads','abs'],b:['hamstrings','glutes','lowerback'],an:'front',bn:'back'}
 ];
