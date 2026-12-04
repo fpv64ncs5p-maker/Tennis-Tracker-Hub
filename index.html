@@ -2510,7 +2510,7 @@ function restToSec(r){
 // For one-sided work the sets are counted PER SIDE ("2×10 /side" = 2 left + 2 right).
 // e.perSide===true → sets are per side. Entries logged before this have no flag and
 // hold the TOTAL (e.g. Cable Anti-rotation 4×10 = 2 per side); they keep that meaning.
-const UNILATERAL_RE=/anti-?rotation|pallof|single[- ]?leg|bulgarian|split squat|copenhagen|one[- ]arm|1-arm|unilateral|clam|side plank|calf raise\)/i;
+const UNILATERAL_RE=/anti-?rotation|cable\s*rotation|pallof|single[- ]?leg|bulgarian|split squat|copenhagen|one[- ]arm|1-arm|unilateral|clam|side plank|calf raise\)/i;
 function exDefaultPerSide(name){if(name&&typeof _slingInfo==='function'&&_slingInfo(name))return !!_slingInfo(name).side;return !!name&&!/both/i.test(name)&&UNILATERAL_RE.test(name);}
 function isPerSide(e){return !!e&&e.perSide===true;}
 function _sideMult(e){return isPerSide(e)?2:1;}
@@ -3312,6 +3312,7 @@ function renderTemplates(){
   _seedTemplates(HOME_TEMPLATES,'_seed_home_v1');
   _seedTemplates(FULLBODY_TEMPLATES.filter(t=>t.id==='fb-c-v1'),'_seed_fb_c_v1');
   _seedTemplates(POWER_TEMPLATES,'_seed_power_v1');
+  _seedTemplates(POWER2_TEMPLATES,'_seed_power2_v1');
   _seedTemplates(IMPACT_TEMPLATES,'_seed_impact_v1');
   const ts=DB.gymTemplates();
   const el=document.getElementById('templates-section');
@@ -3371,7 +3372,7 @@ function _applyRole(e,date){
 // without an impact: machine speed reps, an explosive hip drive, or upper-body ballistics.
 const BALLISTIC_OK=['Leg Press','Hip Thrust Machine','Barbell Hip Thrust (step)',
   'Lat Pulldown / Pull-up Bar','Seated Row','Chest Press','Push-up','Dumbbell Snatch',
-  'Barbell Overhead Press','Barbell Bent-over Row'];
+  'Barbell Overhead Press','Barbell Bent-over Row','Rotary Torso'];
 function exIsBallisticOk(name){return BALLISTIC_OK.indexOf(name)>=0;}
 
 // Ready-made full-body templates (Jo, 2026-10-22). Added once per device when missing.
@@ -3393,7 +3394,35 @@ const POWER_TEMPLATES=[
     {name:'Hip Thrust Machine',cat:'Inferior Members',role:'ballistic'},
     {name:'Dumbbell Snatch',cat:'Core',role:'ballistic'},
     {name:'Push-up',cat:'Superior – No Machine',role:'ballistic'},
-    {name:'Cable Anti-rotation Position 8',cat:'Core',role:'light',perSide:true},
+    {name:'Cable Rotation Position 8',cat:'Core',role:'light',perSide:true},
+    {name:'Decline Crunch (Upper Abs)',cat:'Core',role:'light'}
+  ]}
+];
+// Two Power days a week (Jo, 2026-12-04, chose option C): the first Power template was one
+// general day built for balance + bone. These two are built around her sports - tennis
+// (legs, landings, rotation, push), climbing (heavy pull) and golf/tennis rotation.
+// LOWER sits the day AFTER Wednesday tennis (Thu) and never the day before Monday tennis;
+// UPPER goes on Sat/Sun. 'ballistic' rows are 50-60% ON PURPOSE: light load, moved as fast
+// as possible (that is where power peaks) - Jo had been raising them to 80-85%, which turns
+// them into a second heavy set. Smith squat replaces the barbell squat for 3-4 weeks while
+// she builds technique (bar felt uncomfortable at 25 kg); the straight-bar squat can come
+// back after. Impact starts at ladder stage 1-2: she has logged no landings yet.
+const POWER2_TEMPLATES=[
+  {id:'pw-lower-v1',name:'Power · Lower (tennis legs · Thu)',exercises:[
+    {name:'Bike',cat:'Warm-up',type:'cardio',cardio:true,duration:'5',rpmLabel:'Avg RPM',distLabel:'Distance (km)',sets:1,reps:"5'",rest:'-'},
+    {name:'Step-up / Step-down',cat:'Impact',role:'fixed',sets:3,reps:'10',rest:"1'",impactStage:'1',stepCm:'15',notes:'Landings first, while fresh. Move up the ladder only when this feels easy.'},
+    {name:'Pogo Hops',cat:'Impact',role:'fixed',sets:3,reps:'10',rest:"1'",impactStage:'2',notes:'Stiff and quick, small hops. Stop if the Achilles or calf complains.'},
+    {name:'Smith Machine Squat',cat:'Inferior Members',role:'heavy',notes:'New lift: start light, leave RIR blank while learning the technique. Log the TOTAL including the Smith bar weight.'},
+    {name:'Trap Bar Deadlift',cat:'Inferior Members',role:'heavy',notes:'Total weight including the 20 kg bar. Drive the floor away, controlled down.'},
+    {name:'Standing raising calf machine',cat:'Inferior Members',role:'moderate',notes:'Achilles: keep it moderate, slow down.'},
+    {name:'Cable Rotation Position 8',cat:'Core',role:'light',perSide:true}
+  ]},
+  {id:'pw-upper-v1',name:'Power · Upper (climbing pull + rotation · Sat/Sun)',exercises:[
+    {name:'Bike',cat:'Warm-up',type:'cardio',cardio:true,duration:'5',rpmLabel:'Avg RPM',distLabel:'Distance (km)',sets:1,reps:"5'",rest:'-'},
+    {name:'Lat Pulldown / Pull-up Bar',cat:'Superior – Machine',role:'heavy',notes:'Your normal machine or pull-ups. A different machine (e.g. divergent) = log it as its own exercise so your 1RM stays clean.'},
+    {name:'Chest Press',cat:'Superior – Machine',role:'ballistic',notes:'LIGHT ON PURPOSE (50-60%): push as fast as you can, control on the way back.'},
+    {name:'Rotary Torso',cat:'Core',role:'ballistic',notes:'LIGHT ON PURPOSE (50-60%): rotate fast (tennis and golf swing), slow back.'},
+    {name:'Cable Rotation Position 18',cat:'Core',role:'light',perSide:true},
     {name:'Decline Crunch (Upper Abs)',cat:'Core',role:'light'}
   ]}
 ];
@@ -3440,7 +3469,7 @@ const FULLBODY_TEMPLATES=[
     // Jo's old Portugal gym Position 1 was the TOP; at her current gym the top is
     // 18. Her normal work here is 8 (neutral) and 18 (top), adding 1 (lowest) only
     // when she feels good - so the template defaults to the neutral one (2026-11-17).
-    {name:'Cable Anti-rotation Position 8',cat:'Core',role:'light',perSide:true}]},
+    {name:'Cable Rotation Position 8',cat:'Core',role:'light',perSide:true}]},
 ];
 // Home sessions (Jo, 2026-10-26): barbell + plates, light dumbbells, slings, bands, step, pull-up bar.
 const HOME_TEMPLATES=[ // ss:true = superset, done in the rests of the exercise above it (Jo chose supersets to fit 60 min)
@@ -5902,12 +5931,12 @@ const REPORT_MIN_SESSIONS=3;            // before an exercise gets a progression
 // everywhere else (sessions, sets per muscle, tonnage) — this is a display rule,
 // nothing is removed from the log.
 //  • GTG = grease-the-groove: easy repeat sets, never a progression signal.
-//  • Cable Anti-rotation before 1 Nov 2026: ONE exercise name ("Position 1")
+//  • Cable Anti-rotation / Cable Rotation (renamed 2026-12-04: Jo does hip-driven cable rotations, not Pallof holds) before 1 Nov 2026: ONE exercise name ("Position 1")
 //    covered three different pulley heights, the real height typed in the notes
 //    (37 of 59 entries say so, 10 say nothing at all). Confirmed with Jo
 //    2026-11-19: this was NOT a gym change — the naming changed. Supersedes the
 //    2026-11-17 note in this file that called those entries "the old gym".
-const REPORT_SKIP_BEFORE=[{re:/anti-?rotation/i,before:'2026-11-01',
+const REPORT_SKIP_BEFORE=[{re:/anti-?rotation|cable\s*rotation/i,before:'2026-11-01',
   why:'one name covered three pulley heights (the height was typed in the notes), and most were GTG practice'}];
 function _reportGTG(e){return /\bgtg\b|grease[ -]the[ -]groove/i.test(String((e&&e.notes)||''));}
 function _reportSkipProgression(e,date){
