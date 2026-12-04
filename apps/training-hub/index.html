@@ -5464,7 +5464,8 @@ const MUSCLE_GUESS=[
   [/overhead|shoulder\s*press|military|arnold|lateral\s*raise|front\s*raise/i,['delts','triceps']],
   [/face\s*pull|rear\s*delt|reverse\s*fly|pull[- ]?apart/i,['delts','midback']],
   [/scapular|scap\.\s*pull|\bsling\s*trainer\s*[ty]s?\b/i,['midback','lats']],
-  [/\brows?\b|rowing\b(?!.*machine)|pull[- ]?ups?|chin[- ]?up|pull\s*down|\blats?\b|inverted/i,['lats','biceps','midback']],
+  [/pull[- ]?ups?|chin[- ]?up|pull\s*down/i,['lats','biceps']],
+  [/\brows?\b|rowing\b(?!.*machine)|\blats?\b|inverted/i,['lats','biceps','midback']],
   [/shrug|\btraps?\b/i,['traps']],
   [/tricep|skull/i,['triceps']],
   [/wrist|grip|forearm|finger/i,['forearms']],
@@ -5484,7 +5485,13 @@ function guessMuscles(name){
 // of her tags - never replacing anything: as a main muscle for scapular / face-pull / rear-fly / Ts+Ys
 // work, as "also works" for rows.
 const MIDBACK_MAIN_RE=/scapular|scap\.\s*pull|face\s*pull|rear\s*delt|fly\s*deltoid|reverse\s*fly|sling\s*trainer\s*[ty]s?\b/i;
-const MIDBACK_ALSO_RE=/seated\s*row|low\s*row|bent[- ]?over\s*row|inverted\s*row|reverse(d)?\s*pull|\brow\b/i;
+const MIDBACK_ALSO_RE=/seated\s*row|low\s*row|bent[- ]?over\s*row|inverted\s*row|reverse(d)?\s*pull|\brow\b|pull[- ]?ups?|chin[- ]?up|pull\s*down/i;
+// vertical pulls (pull-ups, chins, pulldowns) get Mid back as "also works" on every source (2026-12-04, Jo chose B)
+function _mbAlso(name,ms,m2){
+  if(ms.includes('midback')||m2.includes('midback'))return m2;
+  if(MIDBACK_MAIN_RE.test(name||''))return m2;
+  return MIDBACK_ALSO_RE.test(name||'')?[...m2,'midback']:m2;
+}
 function exMuscles(name,cat){
   const lib=EXERCISES.find(x=>x.name===name);
   const ms2=(lib&&Array.isArray(lib.muscles2))?lib.muscles2:[];
@@ -5496,9 +5503,9 @@ function exMuscles(name,cat){
     }
     return {ms,ms2:m2,src:'yours'};
   }
-  if(EX_MUSCLES[name])return {ms:EX_MUSCLES[name],ms2:[],src:'built-in'};
+  if(EX_MUSCLES[name])return {ms:EX_MUSCLES[name],ms2:_mbAlso(name,EX_MUSCLES[name],[]),src:'built-in'};
   const g=guessMuscles(name);
-  if(g.length)return {ms:g,ms2:[],src:'guess'};
+  if(g.length)return {ms:g,ms2:_mbAlso(name,g,[]),src:'guess'};
   return {ms:CAT_MUSCLES[cat||(lib&&lib.cat)]||[],ms2:[],src:'category'};
 }
 function drawBodyDiagram(exercises){
