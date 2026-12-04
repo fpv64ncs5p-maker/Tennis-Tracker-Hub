@@ -4994,7 +4994,24 @@ function renderSessionExercises(){
       ${done.map(({e,i})=>_renderExRow(e,i)).join('')}
     </div>`;
   }
+  try{html+=_sessionMapHtml();}catch(e){}
   el.innerHTML=html;
+}
+// Muscle map inside the live session (2026-12-04, Jo): shows what the exercises in the
+// log work, for a loaded plan or hand-added exercises alike. Can be hidden (per device).
+function _sessionMapHtml(){
+  const ex=gymSession.exercises||[];
+  const hidden=localStorage.getItem('_gym_map_hidden')==='1';
+  if(!ex.some(e=>e&&e.cat!=='Warm-up'&&e.type!=='cardio'&&!e.cardio))return '';
+  return '<div class="card" style="padding:8px 10px;margin-top:8px">'+
+    '<div style="display:flex;justify-content:space-between;align-items:center">'+
+      '<div style="font-size:11px;font-weight:600;color:var(--muted)">WHAT THIS SESSION WORKS</div>'+
+      '<button type="button" class="btn btn-ghost" style="padding:2px 9px;font-size:11px" onclick="toggleSessionMap()">'+(hidden?'Show':'Hide')+'</button>'+
+    '</div>'+(hidden?'':'<div style="margin-top:6px">'+drawBodyDiagram(ex)+'</div>')+'</div>';
+}
+function toggleSessionMap(){
+  try{localStorage.setItem('_gym_map_hidden',localStorage.getItem('_gym_map_hidden')==='1'?'0':'1');}catch(e){}
+  renderSessionExercises();
 }
 
 function toggleExerciseSet(exIdx,setIdx,evt){
