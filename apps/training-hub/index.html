@@ -4750,6 +4750,91 @@ function clearGymSession(){
   toast('Session cleared');
 }
 
+// ── Swap an exercise inside the live log (2026-12-04, Jo chose C) ─────────────
+// 🔄 on a log row opens a list of exercises in the same area (most-used first),
+// with chips to switch area and a search box. The row keeps its sets / reps / rest /
+// role / superset flag; the weight is re-suggested for the NEW exercise (the old
+// weight never carries over) and the ticks, RIR and the old exercise's notes reset.
+let _swapCtx=null;
+function _swapAreaKey(cat){
+  cat=cat||'';
+  if(cat.startsWith('Superior'))return 'Superior';
+  return cat;
+}
+function _swapPool(){
+  return EXERCISES.filter(e=>e&&e.cat&&!e.hidden&&!e.deleted&&!e.cardio&&e.type!=='cardio'&&!e.cat.startsWith('CG')&&e.cat!=='Fingers'&&e.cat!=='Fingerboard');
+}
+function openSwapExercise(idx){
+  const e=gymSession.exercises[idx];if(!e)return;
+  _swapCtx={idx,area:_swapAreaKey(e.cat),q:''};
+  renderSwapExercise();
+  document.getElementById('modal-swap-ex').classList.add('open');
+}
+function swapSetArea(a){if(!_swapCtx)return;_swapCtx.area=a;renderSwapExercise();}
+function swapSearch(v){if(!_swapCtx)return;_swapCtx.q=v||'';_swapListRender();}
+function renderSwapExercise(){
+  const c=_swapCtx;if(!c)return;
+  const e=gymSession.exercises[c.idx];if(!e)return;
+  const t=document.getElementById('swap-ex-title');
+  if(t)t.textContent='Swap '+e.name;
+  const areas=[...new Set(_swapPool().map(x=>_swapAreaKey(x.cat)))];
+  const own=_swapAreaKey(e.cat);
+  areas.sort((a,b)=>(a===own?-1:b===own?1:a.localeCompare(b)));
+  const chips=document.getElementById('swap-ex-areas');
+  if(chips)chips.innerHTML=areas.map(a=>{
+    const on=a===c.area;
+    return `<button type="button" class="btn ${on?'btn-primary':'btn-ghost'}" style="padding:4px 10px;font-size:12px" onclick="swapSetArea(${esc(JSON.stringify(a)).replace(/"/g,'&quot;')})">${esc(a===own?a+' (same)':a)}</button>`;
+  }).join('');
+  const q=document.getElementById('swap-ex-q');if(q)q.value=c.q||'';
+  _swapListRender();
+}
+function _swapListRender(){
+  const c=_swapCtx;if(!c)return;
+  const e=gymSession.exercises[c.idx];if(!e)return;
+  const inSession=new Set(gymSession.exercises.map(x=>x.name));
+  const freq={};DB.gymSessions().forEach(s=>(s.exercises||[]).forEach(x=>{if(x.name)freq[x.name]=(freq[x.name]||0)+1;}));
+  const q=(c.q||'').trim().toLowerCase();
+  let list=_swapPool().filter(x=>!inSession.has(x.name)&&(q?x.name.toLowerCase().includes(q):_swapAreaKey(x.cat)===c.area));
+  list.sort((a,b)=>(freq[b.name]||0)-(freq[a.name]||0)||a.name.localeCompare(b.name));
+  const el=document.getElementById('swap-ex-list');if(!el)return;
+  if(!list.length){el.innerHTML='<p class="text-xs-muted" style="padding:10px 2px">No other exercises here. Try another area.</p>';return;}
+  el.innerHTML=list.map(x=>{
+    const n=freq[x.name]||0;
+    return `<button type="button" class="btn btn-ghost" style="display:flex;width:100%;justify-content:space-between;align-items:center;text-align:left;padding:9px 10px;margin-bottom:5px;font-size:14px" onclick="doSwapExercise(${esc(JSON.stringify(x.name)).replace(/"/g,'&quot;')})"><span>${esc(x.name)}</span><span style="font-size:11px;color:var(--muted);white-space:nowrap;margin-left:8px">${q?esc(x.cat)+' · ':''}${n?n+'×':'new'}</span></button>`;
+  }).join('');
+}
+function doSwapExercise(name){
+  const c=_swapCtx;if(!c)return;
+  const old=gymSession.exercises[c.idx];if(!old)return;
+  const lib=EXERCISES.find(x=>x.name===name);if(!lib)return;
+  if((old.doneSets||0)>0&&!confirm('You already ticked '+old.doneSets+' set(s) on '+old.name+'. Swap anyway? The ticks reset.'))return;
+  const keep=JSON.parse(JSON.stringify(old));
+  const pct=old.intensity||String(currentPhaseIntensity()||'');
+  const ne={
+    name:lib.name,cat:lib.cat,type:'strength',
+    sets:old.sets,reps:old.reps,rest:old.rest,
+    perSide:exDefaultPerSide(lib.name),
+    intensity:pct,weight:'',notes:'',
+    ...(old.role?{role:old.role}:{}),...(old.ss?{ss:true}:{})
+  };
+  const sug=suggestWeightRep(lib.name,pct,old.reps,_baseRepsFor(old,null));
+  if(sug&&sug.weight!=null)ne.weight=String(sug.weight);
+  if(_isSlingName(lib.name)){ne.weight='';ne.intensity='';
+    if(!_slingIsStretch(lib.name)){const l=(_slingLast(lib.name)||{}).lvl;if(l)ne.slingLvl=String(l);}}
+  if(_isImpactCat(lib.cat)){ne.weight='';ne.intensity='';ne.perSide=false;
+    const il=_impactLast(lib.name)||{};
+    if(il.stage)ne.impactStage=String(il.stage);
+    if(il.cm)ne.stepCm=String(il.cm);}
+  const idx=c.idx;
+  gymSession.exercises[idx]=ne;
+  markDirty('gym');
+  document.getElementById('modal-swap-ex').classList.remove('open');
+  _swapCtx=null;
+  renderSessionExercises();
+  pushUndo('Swapped to '+lib.name,()=>{gymSession.exercises[idx]=keep;renderSessionExercises();});
+}
+function closeSwapExercise(){document.getElementById('modal-swap-ex').classList.remove('open');_swapCtx=null;}
+
 function removeExercise(idx){
   const removed=gymSession.exercises.splice(idx,1)[0];
   renderSessionExercises();
@@ -4812,6 +4897,7 @@ function _renderExRow(e,i){
     </div>
     <div style="display:flex;gap:4px;align-items:center">
       <button class="btn-icon" style="font-size:14px" onclick="openEditSessionExercise(${i})">✏️</button>
+      ${e.type==='cardio'?'':`<button class="btn-icon" style="font-size:14px" aria-label="Swap exercise" onclick="openSwapExercise(${i})">🔄</button>`}
       <button class="btn-icon" onclick="removeExercise(${i})">✕</button>
     </div>
   </div>`;
@@ -18420,6 +18506,19 @@ function exportMonthReport(){
 </div>
 
 <!-- SESSION RPE (2026-11-21) -->
+<div class="modal-overlay" role="dialog" aria-modal="true" id="modal-swap-ex">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <div class="modal-header">
+      <div class="modal-title" id="swap-ex-title">Swap exercise</div>
+      <button class="modal-close" aria-label="Close" onclick="closeSwapExercise()">✕</button>
+    </div>
+    <p class="text-xs-muted" style="margin-bottom:8px">Pick the replacement. Sets, reps and rest stay; the weight is re-suggested for the new exercise. Most-used first.</p>
+    <div id="swap-ex-areas" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"></div>
+    <input type="text" id="swap-ex-q" placeholder="Search all areas…" oninput="swapSearch(this.value)" style="width:100%;margin-bottom:10px;font-size:16px">
+    <div id="swap-ex-list" style="max-height:48vh;overflow-y:auto"></div>
+  </div>
+</div>
 <div class="modal-overlay" role="dialog" aria-modal="true" id="modal-srpe">
   <div class="modal">
     <div class="modal-handle"></div>
