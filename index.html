@@ -4976,7 +4976,8 @@ function renderSessionExercises(){
   const clearBtn=document.getElementById('btn-clear-session');
   if(clearBtn)clearBtn.style.display=gymSession.exercises.length?'':'none';
   if(!gymSession.exercises.length){
-    el.innerHTML='<div class="empty"><div class="empty-icon">💪</div><p>No exercises yet.<br>Tap "Add Exercise" to start.</p></div>';
+    let _ba='';try{_ba=boneAnchorHtml();}catch(e){}
+    el.innerHTML=_ba+'<div class="empty"><div class="empty-icon">💪</div><p>No exercises yet.<br>Tap "Add Exercise" to start.</p></div>';
     return;
   }
   // Split into active vs done, preserving original index for handlers
@@ -4996,6 +4997,7 @@ function renderSessionExercises(){
     </div>`;
   }
   try{html+=_sessionMapHtml();}catch(e){}
+  try{html=boneAnchorHtml()+html;}catch(e){}
   el.innerHTML=html;
 }
 // Muscle map inside the live session (2026-12-04, Jo): shows what the exercises in the
@@ -5769,6 +5771,118 @@ function weeklySetsByMuscle(){
   return out;
 }
 
+// ---- Bone anchor (2026-12-05, Jo chose C) -------------------------------------------
+// Bone loading must not vanish in hypertrophy / deload weeks (where %1RM sits under 80%).
+// A weekly FLOOR per phase: heavy axial sets (>=80%, spine or hip, not load-capped) + impact
+// contacts. It is a floor to keep the signal alive, not a goal - the Power/Strength weeks
+// carry the real dose. Deload keeps the LOAD and cuts the sets.
+const BONE_ANCHOR={
+  hypertrophy:{axial:2,contacts:20},
+  strength:{axial:6,contacts:30},
+  power:{axial:4,contacts:30},
+  deload:{axial:2,contacts:20}
+};
+const BONE_ANCHOR_DEFAULT={axial:4,contacts:30};
+const BONE_ANCHOR_LIFTS=['Barbell Squat','Trap Bar Deadlift'];
+function boneAnchorTarget(weekKey){
+  let ph=null;try{ph=weekGymPhase(weekKey);}catch(e){}
+  return {phase:ph,tgt:(ph&&BONE_ANCHOR[ph])||BONE_ANCHOR_DEFAULT};
+}
+// One figure pair from a {site:{...}} map: the best axial site (squat counts for spine AND hip,
+// so take the max, never the sum) and the most contacts at any site.
+function _boneWeekFig(m){
+  let ax=0,ct=0;
+  ['spine','hip'].forEach(function(si){
+    const v=m&&m[si];if(!v)return;
+    ax=Math.max(ax,(v.axialHard||0)-(v.axialHardCapped||0));
+  });
+  Object.keys(m||{}).forEach(function(si){ct=Math.max(ct,(m[si]&&m[si].contacts)||0)});
+  return {ax:ax,ct:ct};
+}
+function _boneMerge(a,b){
+  const out={};
+  [a||{},b||{}].forEach(function(m){
+    Object.keys(m).forEach(function(si){
+      const o=out[si]||(out[si]={sets:0,hard:0,axial:0,axialHard:0,axialHardCapped:0,contacts:0});
+      ['sets','hard','axial','axialHard','axialHardCapped','contacts'].forEach(function(f){o[f]+=(m[si][f]||0)});
+    });
+  });
+  return out;
+}
+// This week's anchor status, counting saved sessions AND the log that is open right now.
+function boneAnchorStatus(){
+  const wk=_weekKey(today());
+  const saved=boneLoadByWeek()[wk]||{};
+  let live={};
+  try{if(gymSession&&gymSession.exercises)live=calcBoneLoad(gymSession.exercises,gymSession.bodyWeight);}catch(e){}
+  const have=_boneWeekFig(_boneMerge(saved,live));
+  const t=boneAnchorTarget(wk);
+  return {wk:wk,phase:t.phase,tgt:t.tgt,have:have,
+          needAx:Math.max(0,t.tgt.axial-have.ax),needCt:Math.max(0,t.tgt.contacts-have.ct)};
+}
+function boneAnchorHtml(){
+  let st;try{st=boneAnchorStatus();}catch(e){return '';}
+  if(!st)return '';
+  const done=!st.needAx&&!st.needCt;
+  const em=(st.phase&&PHASE_EMOJI[st.phase])||'';
+  const txt='🦴 Bone anchor '+em+' · heavy axial '+_setsFmt(Math.min(st.have.ax,st.tgt.axial))+'/'+st.tgt.axial+' sets at '+BONE_DOSE_PCT+'%+ · impact '+Math.min(st.have.ct,st.tgt.contacts)+'/'+st.tgt.contacts+' contacts';
+  return '<div class="card" style="padding:7px 11px;margin-bottom:8px;display:flex;align-items:center;gap:8px;'+(done?'opacity:.75':'')+'">'+
+    '<span style="font-size:12.5px;flex:1;line-height:1.4">'+txt+(done?' ✓':'')+'</span>'+
+    (done?'':'<button class="btn btn-ghost" style="padding:3px 9px;font-size:11px" onclick="boneAnchorAdd()">＋ Add</button>')+
+    '</div>';
+}
+function _boneAnchorLiftFor(){
+  // the anchor lift done least recently (and not already in this log)
+  const inLog=(gymSession&&gymSession.exercises||[]).map(function(e){return e&&e.name});
+  const last={};
+  DB.gymSessions().forEach(function(ss){
+    (ss.exercises||[]).forEach(function(e){
+      if(e&&BONE_ANCHOR_LIFTS.indexOf(e.name)>=0&&(!last[e.name]||String(ss.date)>last[e.name]))last[e.name]=String(ss.date);
+    });
+  });
+  const cands=BONE_ANCHOR_LIFTS.filter(function(n){return inLog.indexOf(n)<0&&EXERCISES.some(function(x){return x.name===n})});
+  cands.sort(function(a,b){return (last[a]||'')<(last[b]||'')?-1:(last[a]||'')>(last[b]||'')?1:0;});
+  return cands[0]||null;
+}
+function boneAnchorAdd(){
+  if(!gymSession)return;
+  if(!gymSession.exercises)gymSession.exercises=[];
+  const st=boneAnchorStatus();
+  const added=[];
+  if(st.needAx){
+    const nm=_boneAnchorLiftFor();
+    const lib=nm&&EXERCISES.find(function(x){return x.name===nm});
+    if(lib){
+      const sets=Math.min(st.needAx,4);
+      const f=suggestWeightRep(nm,BONE_DOSE_PCT,4,4)||{};
+      gymSession.exercises.push({name:nm,cat:lib.cat,type:'strength',sets:String(sets),reps:'4',rest:"3'",
+        intensity:String(BONE_DOSE_PCT),weight:(typeof f.weight==='number'?String(f.weight):''),rir:'',
+        notes:'🦴 Bone anchor — keeps a heavy axial dose in every phase. Same load even in a deload week; fewer sets, not lighter.',
+        perSide:false,doneSets:0,role:'fixed'});
+      added.push(nm);
+    }
+  }
+  if(st.needCt){
+    const nm='Pogo Hops';
+    const lib=EXERCISES.find(function(x){return x.name===nm});
+    const already=gymSession.exercises.some(function(e){return e&&e.name===nm});
+    if(lib&&!already){
+      const sets=Math.max(1,Math.ceil(Math.min(st.needCt,30)/10));
+      const last=_impactLast(nm)||{};
+      const e={name:nm,cat:lib.cat,type:'strength',sets:String(sets),reps:'10',rest:"1'",intensity:'',weight:'',rir:'',
+        notes:'🦴 Bone anchor — stiff and quick, small hops. Stop if the Achilles or calf complains.',perSide:false,doneSets:0,role:'fixed',
+        impactStage:last.stage||'2'};
+      if(last.cm)e.stepCm=last.cm;
+      gymSession.exercises.push(e);
+      added.push(nm);
+    }
+  }
+  if(!added.length){toast('Nothing to add — already in the log');return;}
+  try{markDirty('gym');}catch(e){}
+  renderSessionExercises();
+  toast('🦴 Added: '+added.join(' + '));
+}
+
 function renderBoneLoad(){
   const el=document.getElementById('gym-bone-load');
   if(!el)return;
@@ -5808,7 +5922,21 @@ function renderBoneLoad(){
         '<div style="font-size:12px;color:'+(vd.lv==='ok'?'var(--text)':'var(--muted)')+';line-height:1.45">'+vd.txt+'</div>'+
       '</div></div>';
   }).join('');
-  el.innerHTML='<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px">'+
+  let anchorRow='';
+  try{
+    const cells=weeks.map(function(w){
+      const f=_boneWeekFig(byWeek[w]||{}),t=boneAnchorTarget(w),em=(t.phase&&PHASE_EMOJI[t.phase])||'';
+      const okAx=f.ax>=t.tgt.axial,okCt=f.ct>=t.tgt.contacts,all=okAx&&okCt;
+      const col=all?'#2ea043':(f.ax||f.ct)?'#f0883e':'#30363d';
+      return '<div style="flex:1;min-width:0;text-align:center;border:1px solid '+col+';border-radius:6px;padding:3px 2px">'+
+        '<div style="font-size:9.5px;color:var(--muted)">'+fmtDate(w).replace(/ \d{4}$/,'')+' '+em+'</div>'+
+        '<div style="font-size:11px;font-weight:600;color:'+(okAx?'#2ea043':'var(--muted)')+'">'+_setsFmt(f.ax)+'/'+t.tgt.axial+'</div>'+
+        '<div style="font-size:10px;color:'+(okCt?'#2ea043':'var(--muted)')+'">'+f.ct+'/'+t.tgt.contacts+'</div></div>';
+    }).join('');
+    anchorRow='<div style="margin-bottom:10px"><div style="font-size:12px;font-weight:700;margin-bottom:4px">Weekly bone anchor <span style="font-weight:400;color:var(--muted)">· heavy axial sets / impact contacts, against each week\'s phase</span></div>'+
+      '<div style="display:flex;gap:4px">'+cells+'</div></div>';
+  }catch(e){}
+  el.innerHTML=anchorRow+'<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px">'+
       '<span style="font-size:13px;font-weight:700">Last '+SETS_WINDOW_WEEKS+' weeks</span>'+
       '<span class="text-xs-muted">'+fmtDate(weeks[0])+' – today</span></div>'+
     (anything?rows:'<p class="text-sm-muted">Nothing logged that loads bone yet.</p>')+
@@ -5820,6 +5948,7 @@ function renderBoneLoad(){
       '<b>Load-capped</b> marks a lift limited by something other than the site — held dumbbells, a sling, bodyweight: '+
       'its % is relative to a grip- or bodyweight-limited 1RM, so 85% there is not 85% of what a barbell would put through your spine. '+
       'Wrist is the weakest evidence here — climbing and fingerboard load it unusually, but that is not the same grade of proof as spine and hip. '+
+      'The <b>weekly anchor</b> is a floor, not a goal: '+BONE_ANCHOR.hypertrophy.axial+' heavy axial sets and '+BONE_ANCHOR.hypertrophy.contacts+' contacts in hypertrophy and deload weeks, '+BONE_ANCHOR.power.axial+' and '+BONE_ANCHOR.power.contacts+' in Power, '+BONE_ANCHOR.strength.axial+' and '+BONE_ANCHOR.strength.contacts+' in Strength. It keeps the signal alive in weeks whose normal loads sit under '+BONE_DOSE_PCT+'%; a deload keeps the load and cuts the sets. '+
       'Tennis, climbing and fingerboard sessions are not gym sessions, so nothing on this card counts them.'+
       (untagged?' '+untagged+' of '+(untagged+tagged)+' logged exercises in this window carry no bone tag — set them in Gym → Library.':'')+
     '</div>';
