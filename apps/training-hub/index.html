@@ -3316,6 +3316,7 @@ function renderTemplates(){
   _seedTemplates(FULLBODY_TEMPLATES.filter(t=>t.id==='fb-c-v1'),'_seed_fb_c_v1');
   _seedTemplates(POWER_TEMPLATES,'_seed_power_v1');
   _seedTemplates(POWER3_TEMPLATES,'_seed_power3_v1');
+  _seedTemplates(POWER3_TEMPLATES.filter(t=>t.id==='pw-tue-v1'),'_seed_power3_tue_restore_v1'); // one-time restore after an accidental delete (2026-12-05)
   _seedTemplates(IMPACT_TEMPLATES,'_seed_impact_v1');
   const ts=DB.gymTemplates();
   const el=document.getElementById('templates-section');
