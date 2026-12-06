@@ -9587,6 +9587,120 @@ function loadBandOf(au,b){
   return 'peak';
 }
 
+// ── Week / month load in perspective (2026-12-06, Jo chose C, training + work) ──
+// One shared way to turn days into AU so the Planner card and the Monthly cards agree.
+// Rule: a load figure must never be able to blank a tab - callers wrap these in try/catch.
+function _wkLoadPart(mon,nDays,clipToday){
+  const t=today();let tr=0,wk=0,un=0,days=0;
+  for(let i=0;i<nDays;i++){
+    const d=addDays(mon,i);
+    if(clipToday&&d>t)break;
+    let l;try{l=dayLoad(d);}catch(e){continue;}
+    tr+=l.training||0;wk+=l.work||0;un+=l.unrated||0;days++;
+  }
+  return {training:tr,work:wk,au:tr+wk,unrated:un,days};
+}
+// items: [{label,training,work,band,partial,hl}] oldest -> newest; avg = dashed line (AU/week)
+function _loadBarsHtml(items,avg){
+  const H=64,LBL=17;
+  const mx=Math.max(1,avg||0,...items.map(i=>i.training+i.work));
+  const px=v=>Math.round(v/mx*H);
+  const cols=items.map(it=>{
+    const tot=it.training+it.work;
+    const th=it.training>0?Math.max(2,px(it.training)):0, wh=it.work>0?Math.max(2,px(it.work)):0;
+    const col=LOAD_COLORS[it.band]||LOAD_COLORS.easy;
+    return `<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end">
+      <div style="font-size:10px;color:var(--muted);line-height:14px">${tot||'–'}</div>
+      <div style="width:70%;max-width:34px;height:${H}px;display:flex;flex-direction:column;justify-content:flex-end;${it.hl?'outline:2px solid #388bfd;outline-offset:1px;border-radius:3px;':''}">
+        <div style="height:${wh}px;background:#388bfd66;border-radius:3px 3px 0 0"></div>
+        <div style="height:${th}px;background:${col};opacity:${it.partial?.55:1};${wh?'':'border-radius:3px 3px 0 0'}"></div>
+      </div>
+      <div style="font-size:10px;color:var(--muted);height:14px;line-height:14px;margin-top:3px;white-space:nowrap">${it.label}</div>
+    </div>`;
+  }).join('');
+  const line=avg>0?`<div style="position:absolute;left:0;right:0;bottom:${px(avg)+LBL}px;border-top:1px dashed var(--muted);opacity:.7;pointer-events:none"></div>`:'';
+  return `<div style="position:relative;display:flex;gap:4px;align-items:flex-end">${cols}${line}</div>`;
+}
+function _pctTxt(p){return (p>=0?'▲ +':'▼ −')+Math.abs(p)+'%';}
+// Planner: the viewed week against the 6 weeks before it, like-for-like.
+function loadCompareHtml(viewMon){
+  const t=today(),curMon=getMonday(t);
+  const isCur=viewMon===curMon, isFut=viewMon>curMon;
+  const k=isCur?((new Date(t+'T12:00:00').getDay()+6)%7)+1:7;   // days elapsed in the current week
+  const N=6, b=loadBands();
+  const items=[], prevFull=[], prevSame=[];
+  for(let j=N;j>=0;j--){
+    const mon=addDays(viewMon,-7*j);
+    const p=_wkLoadPart(mon,7,j===0&&isCur);
+    if(j>0){
+      if(p.au>0){prevFull.push({j,au:p.au});prevSame.push({j,au:isCur?_wkLoadPart(mon,k,false).au:p.au});}
+    }
+    const den=j===0&&isCur?Math.max(1,p.days):7;
+    items.push({label:getWeekNumber(mon),training:p.training,work:p.work,
+      band:loadBandOf(Math.round(p.au/den),b),partial:j===0&&isCur,hl:j===0,au:p.au});
+  }
+  const cur=items[items.length-1];
+  const mean=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:0;
+  const avgFull=mean(prevFull.map(x=>x.au));
+  const base6=mean(prevSame.map(x=>x.au));
+  const base4=mean(prevSame.filter(x=>x.j<=4).map(x=>x.au));
+  const wl=weekLoad(viewMon);
+  let html=`<div style="border:1px solid var(--border,#30363d);border-radius:10px;padding:10px 12px;margin:8px 0">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">
+      <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em">⚡ Load in perspective</div>
+      <div style="font-size:10px;color:var(--muted)">AU = RPE × min · <span style="color:#388bfd">blue = work</span> · dashed = ${prevFull.length}-wk avg</div>
+    </div>`;
+  if(prevFull.length<2){
+    return html+`<div style="font-size:12px;color:var(--muted);padding:8px 0">Not enough weeks with rated sessions yet — this fills in as you log RPE.</div></div>`;
+  }
+  html+=`<div style="margin-top:8px">${_loadBarsHtml(items,avgFull)}</div>`;
+  const lines=[];
+  if(base6>0){
+    const p6=Math.round(cur.au/base6*100);
+    lines.push(`<b>${cur.au} AU</b> ${isCur?'so far this week':(isFut?'planned':'this week')} · <b>${p6}%</b> of your usual${isCur?` at this point of the week (${Math.round(base6)} AU)`:` (${prevFull.length}-week average ${Math.round(avgFull)} AU)`}`);
+  }
+  if(base4>0){
+    const p4=Math.round((cur.au-base4)/base4*100);
+    const early=isCur&&k<3;
+    let tag='steady';
+    if(p4>=30)tag=early?'high so far — early in the week':'⚠ bigger jump than usual — keep a recovery day';
+    else if(p4<=-30)tag=early?'light so far — early in the week':'lighter week';
+    lines.push(`vs last 4 weeks: <b>${_pctTxt(p4)}</b> · ${tag}`);
+  }
+  lines.push(`training ${wl.training} AU + work ${wl.work} AU${wl.unrated?` · ${wl.unrated} without RPE (not counted)`:''}`);
+  html+=`<div style="font-size:12px;line-height:1.6;margin-top:6px">${lines.map(l=>`<div>${l}</div>`).join('')}</div></div>`;
+  return html;
+}
+// Monthly: weeks whose Monday falls in the month (a week is never split), days after today ignored.
+function monthLoadData(ym){
+  const t=today(),curMon=getMonday(t);
+  const [y,m]=ym.split('-').map(Number), dim=new Date(y,m,0).getDate();
+  const weeks=[];
+  for(let d=1;d<=dim;d++){
+    const ds=ym+'-'+String(d).padStart(2,'0');
+    if(ds>t)break;
+    if(getMonday(ds)!==ds)continue;
+    const p=_wkLoadPart(ds,7,true);
+    weeks.push({mon:ds,training:p.training,work:p.work,au:p.au,partial:ds===curMon&&addDays(ds,6)>t});
+  }
+  const full=weeks.filter(w=>!w.partial&&w.au>0);
+  return {weeks,training:weeks.reduce((s,w)=>s+w.training,0),work:weeks.reduce((s,w)=>s+w.work,0),
+    total:weeks.reduce((s,w)=>s+w.au,0),avg:full.length?full.reduce((s,w)=>s+w.au,0)/full.length:0,fullCount:full.length};
+}
+function _monthLoadBlock(ym,prevYm,bands,deltaFn){
+  const d=monthLoadData(ym);
+  if(!d.weeks.length||!(d.total>0))return '';
+  const pd=prevYm?monthLoadData(prevYm):null;
+  const items=d.weeks.map(w=>({label:getWeekNumber(w.mon),training:w.training,work:w.work,
+    band:loadBandOf(Math.round(w.au/(w.partial?Math.max(1,_wkLoadPart(w.mon,7,true).days):7)),bands),partial:w.partial}));
+  return `<div class="month-metric-block" style="margin-bottom:10px">
+    <div class="month-metric-title" style="color:var(--muted)">⚡ Weekly load <span style="font-weight:400;text-transform:none">· AU · <span style="color:#388bfd">blue = work</span> · weeks by their Monday</span></div>
+    ${_loadBarsHtml(items,d.avg)}
+    <div class="month-metric-row" style="margin-top:6px"><span class="month-metric-lbl">Month total</span><span class="month-metric-val">${d.total} AU <span class="text-xxs-muted">(training ${d.training} + work ${d.work})</span></span></div>
+    ${d.fullCount?`<div class="month-metric-row"><span class="month-metric-lbl">Avg per full week (${d.fullCount})</span><span class="month-metric-val">${Math.round(d.avg)} AU${pd&&pd.avg>0?deltaFn(d.avg,pd.avg):''}</span></div>`:''}
+  </div>`;
+}
+
 // ── Rate the session you just finished (2026-11-21) ───────────────────────
 // Jo: "incorporate this at the end of the sessions, so I try really to fill
 // what I am feeling". The RPE is written into that day's PLANNER slot, which is
@@ -11675,6 +11789,7 @@ function renderMonthlyResume(){
   }
 
   // ── Render month cards ──
+  const _lb=(()=>{try{return loadBands();}catch(e){return null;}})();
   el.innerHTML=`${renderTrendChart()}${allStats.map((st,idx)=>{
     // For the month in progress, re-measure the previous month over the same days.
     const _curYm=months[idx], _isCur=_curYm===_resumeYm;
@@ -11755,6 +11870,7 @@ function renderMonthlyResume(){
         </div>
       </div>
       <div class="month-card-body${isOpen?' open':''}">
+        ${(()=>{try{return _monthLoadBlock(st.ym,months[idx+1],_lb,delta);}catch(e){console.error('monthLoad',e);return '';}})()}
         ${renderHeatmap(st.ym)}
         <div class="month-metrics-grid">${blocks}</div>
       </div>
@@ -11835,7 +11951,7 @@ function renderPlanner(){
         title="RPE x minutes, summed over the week${wl.work?` — training ${wl.training} AU + work ${wl.work} AU`:''}${wl.unrated?` · ${wl.unrated} with no RPE yet`:''}">⚡ ${wl.au} AU</span>`;
     }catch(e){return '';}})()}
     <span class="week-summary-chip" style="border-color:#64748b44;color:#64748b;background:#64748b11" title="Days with no training planned${fullRestDays?` · ${fullRestDays} full rest (no work either)`:''}">😴 ${restDays} rest${fullRestDays?` · ${fullRestDays} full`:''}</span>
-  </div>`+days.map((d,i)=>{
+  </div>`+(()=>{try{return loadCompareHtml(currentWeekStart);}catch(e){console.error('loadCompare',e);return '';}})()+days.map((d,i)=>{
     const sessions=d.sessions||[];
     const activeSessions=sessions.filter(s=>s&&s.trainingType);
     const label=activityLabel(d);
