@@ -11534,14 +11534,16 @@ function renderMonthlyResume(){
     fbS.forEach(s=>{if(s.date)activeDaySet.add(s.date);});
     mMatches.forEach(m=>activeDaySet.add(m.date)); // rehab stays out of Active days (2026-07-17)
 
-    const totalDays=new Date(y,m,0).getDate();
+    // current month: days elapsed so far (not the whole month); pro-rated month: its cut-off day
+    const totalDays=ym===_resumeYm?Math.min(lastD,Number(_resumeTo.slice(8,10))):lastD;
     const activeDays=activeDaySet.size;
     const totalTrainMins=gymMins+climbMins+fbMins+tennisMins+golfMins+activeMins;
     const totalSessions=gymS.length+climbS.length+fbS.length+tennisSess+golfSess+activeSess;
     return {ym,gymS:gymS.length,gymMins,gymVol,climbS:climbS.length,climbMins,climbRoutes,climbSends,sendRate,climbMeters,climbMvs,avgMvs,topGrade,boardMoves,arcMins,fbS:fbS.length,fbMins,tennisSess,tennisMins,tennisLogged,golfSess,golfMins,activeSess,activeMins,rehabSess,rehabLogged,activeDays,totalDays,totalTrainMins,totalSessions};
   }
 
-  const allStats=months.map(statsForMonth);
+  // NB: arrow wrapper on purpose - a bare months.map(statsForMonth) passes the array INDEX as `upToDay` (bug 2026-12-06: every past month was cut to its first n days)
+  const allStats=months.map(ym=>statsForMonth(ym));
 
   // ── Helpers ──
   function delta(cur,prev){
