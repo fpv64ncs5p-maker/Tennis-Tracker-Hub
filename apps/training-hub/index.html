@@ -248,6 +248,8 @@ select option{background:var(--surface2)}
 /* ── Work day ── */
 .day-work{width:26px;height:26px;border-radius:50%;border:2px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:11px;cursor:pointer;transition:all .15s;flex-shrink:0;margin-right:6px;color:var(--muted);background:none}
 .day-work.working{background:#1c3a5e;border-color:#388bfd;color:#388bfd}
+.day-sugar{width:26px;height:26px;border-radius:50%;border:2px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:12px;cursor:pointer;transition:all .15s;flex-shrink:0;color:var(--muted);background:none;filter:grayscale(1);opacity:.7}
+.day-sugar.sugarfree{background:#10351f;border-color:#2ea043;filter:none;opacity:1}
 .work-badge{display:inline-flex;align-items:center;gap:3px;font-size:11px;font-weight:700;color:#388bfd;background:rgba(56,139,253,.12);border:1px solid rgba(56,139,253,.25);border-radius:5px;padding:1px 7px;margin-left:6px;white-space:nowrap}
 .week-day.is-work-day{border-color:rgba(56,139,253,.3)}
 .week-day.is-work-day .day-header{background:rgba(56,139,253,.04);border-radius:var(--radius-sm) var(--radius-sm) 0 0}
@@ -11557,9 +11559,11 @@ function renderMonthlyResume(){
   _loggedTennisForTotals().forEach(m=>addAct(m.date,'tennis'));
   _loggedRehabSessions().forEach(r=>addAct(r.date,'rehab'));
   const planData=DB.planData();
+  const _sugarSet=(()=>{try{return _sugarDays();}catch(e){return new Set();}})();
   Object.keys(planData).forEach(weekKey=>{
     (Array.isArray(planData[weekKey])?planData[weekKey]:[]).forEach((d,di)=>{
-      const dayDate=d.date||addDays(weekKey,di);
+            if(!d)return;
+const dayDate=d.date||addDays(weekKey,di);
       (d.sessions||[]).forEach(ps=>{
         if(!ps||!ps.trainingType||ps.trainingType==='rest')return;
         addAct(dayDate,ps.trainingType);
@@ -11628,7 +11632,8 @@ function renderMonthlyResume(){
     const activeDaySet=new Set();
     Object.keys(planData).forEach(weekKey=>{
       (Array.isArray(planData[weekKey])?planData[weekKey]:[]).forEach((d,di)=>{
-        const dayDate=d.date||addDays(weekKey,di);
+                if(!d)return;
+const dayDate=d.date||addDays(weekKey,di);
         if(!inMonth(dayDate))return;
         (d.sessions||[]).forEach(ps=>{
           if(!ps||!ps.trainingType)return;
@@ -11653,7 +11658,7 @@ function renderMonthlyResume(){
     const activeDays=activeDaySet.size;
     const totalTrainMins=gymMins+climbMins+fbMins+tennisMins+golfMins+activeMins;
     const totalSessions=gymS.length+climbS.length+fbS.length+tennisSess+golfSess+activeSess;
-    return {ym,gymS:gymS.length,gymMins,gymVol,climbS:climbS.length,climbMins,climbRoutes,climbSends,sendRate,climbMeters,climbMvs,avgMvs,topGrade,boardMoves,arcMins,fbS:fbS.length,fbMins,tennisSess,tennisMins,tennisLogged,golfSess,golfMins,activeSess,activeMins,rehabSess,rehabLogged,activeDays,totalDays,totalTrainMins,totalSessions};
+    return {ym,gymS:gymS.length,gymMins,gymVol,climbS:climbS.length,climbMins,climbRoutes,climbSends,sendRate,climbMeters,climbMvs,avgMvs,topGrade,boardMoves,arcMins,fbS:fbS.length,fbMins,tennisSess,tennisMins,tennisLogged,golfSess,golfMins,activeSess,activeMins,rehabSess,rehabLogged,activeDays,totalDays,totalTrainMins,totalSessions,sugarDays:[..._sugarSet].filter(inMonth).length};
   }
 
   // NB: arrow wrapper on purpose - a bare months.map(statsForMonth) passes the array INDEX as `upToDay` (bug 2026-12-06: every past month was cut to its first n days)
@@ -11770,7 +11775,8 @@ function renderMonthlyResume(){
         style+=`background:var(--border);opacity:.22;`;
         if(isToday) style+=`box-shadow:0 0 0 2px rgba(255,255,255,.5);`;
       }
-      cells+=`<div title="${tip}" style="${style}"></div>`;
+      const _sf=_sugarSet.has(ds);
+      cells+=`<div title="${tip}${_sf?' · 🍬 sugar-free':''}" style="${style}position:relative;">${_sf?'<span style="position:absolute;right:1px;bottom:1px;width:6px;height:6px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.5)"></span>':''}</div>`;
     }
 
     // Legend: intensity colour + border style
@@ -11779,6 +11785,7 @@ function renderMonthlyResume(){
       {style:`width:12px;height:12px;border-radius:2px;background:#c9960e;outline:1.5px dashed rgba(255,255,255,.45);outline-offset:-2px`,label:'Medium (🎾 🏃)'},
       {style:`width:12px;height:12px;border-radius:2px;background:#2dd4bf`,label:'Low (⛳ 🦵)'},
     ];
+    if(_sugarSet.size)legendItems.push({style:`width:6px;height:6px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.5);margin:3px`,label:'🍬 Sugar-free'});
     const legend=legendItems.map(li=>`<span style="display:flex;align-items:center;gap:4px"><div style="${li.style}"></div><span class="text-xxs-muted">${li.label}</span></span>`).join('');
 
     return `<div style="margin-bottom:14px">
@@ -11855,6 +11862,7 @@ function renderMonthlyResume(){
       ${st.totalTrainMins?`<div class="month-metric-row"><span class="month-metric-lbl">Total time</span><span class="month-metric-val">${fmtMins(st.totalTrainMins)}${delta(st.totalTrainMins,prev?.totalTrainMins)}</span></div>`:''}
       <div class="month-metric-row"><span class="month-metric-lbl">Active days</span><span class="month-metric-val">${st.activeDays} / ${st.totalDays} (${density}%)${delta(density,prev?Math.round(prev.activeDays/prev.totalDays*100):null)}</span></div>
       <div class="month-density-bar"><div class="month-density-fill" style="width:${density}%"></div></div>
+      ${_sugarSet.size?`<div class="month-metric-row" style="margin-top:6px"><span class="month-metric-lbl">🍬 Sugar-free days</span><span class="month-metric-val">${st.sugarDays} / ${st.totalDays}${delta(st.sugarDays,prev?prev.sugarDays:null)}</span></div>`:''}
     </div>`;
 
     const isOpen=idx===0;
@@ -11946,6 +11954,12 @@ function renderPlanner(){
     ${typeChips}
     <span class="week-summary-chip" title="Days not marked as work">🏖 ${7-workDays} off work</span>
     ${(()=>{try{
+      const sugarN=days.filter(d=>d.sugarFree).length;
+      const sk=sugarStreaks(_sugarDays());
+      if(!sugarN&&!sk.best)return '';
+      return `<span class="week-summary-chip" style="border-color:#2ea04344;color:#2ea043;background:#2ea04311" title="Sugar-free days this week${sk.best?` · current streak ${sk.cur} · best ${sk.best}`:''}">🍬 ${sugarN}/7 sugar-free${sk.best?` · 🔥 ${sk.cur} (best ${sk.best})`:''}</span>`;
+    }catch(e){return '';}})()}
+    ${(()=>{try{
       const wl=weekLoad(currentWeekStart),b=loadBands();
       return `<span class="week-summary-chip" style="border-color:${LOAD_COLORS[loadBandOf(Math.round(wl.au/7),b)]}66;color:var(--text)"
         title="RPE x minutes, summed over the week${wl.work?` — training ${wl.training} AU + work ${wl.work} AU`:''}${wl.unrated?` · ${wl.unrated} with no RPE yet`:''}">⚡ ${wl.au} AU</span>`;
@@ -12035,6 +12049,8 @@ function renderPlanner(){
           })()}
         </div>
         <div style="display:flex;align-items:center;gap:6px;margin-left:auto;flex-shrink:0">
+          <div class="day-sugar ${d.sugarFree?'sugarfree':''}" title="${d.sugarFree?'Sugar-free day ✓ (tap to undo)':'Mark sugar-free day'}"
+            onclick="event.stopPropagation();toggleSugarDay('${weekKey}',${i})">🍬</div>
           <div class="day-work ${d.work?'working':''}" title="Mark work day"
             onclick="event.stopPropagation();toggleWorkDay('${weekKey}',${i})">💼</div>
           <div class="day-done ${d.done?'done':''}"
@@ -12096,6 +12112,33 @@ function toggleWorkDay(weekKey,i){
   if(d.work&&!d.workEnd)d.workEnd='18:00';
   DB.savePlan(data);
   renderPlanner();
+}
+
+// ── Sugar-free days (2026-12-08, Jo chose C) ──
+// Stored as `sugarFree:true` on the planner day, so it syncs with plan_data. Derived: streaks, month counts.
+function toggleSugarDay(weekKey,i){
+  const data=DB.planData();
+  if(!data[weekKey]||!data[weekKey][i])return;
+  data[weekKey][i].sugarFree=!data[weekKey][i].sugarFree;
+  DB.savePlan(data);
+  renderPlanner();
+}
+function _sugarDays(){
+  const set=new Set(),pd=DB.planData();
+  Object.keys(pd).forEach(wk=>{
+    const arr=pd[wk];if(!Array.isArray(arr))return;
+    arr.forEach((d,di)=>{if(d&&d.sugarFree)set.add(d.date||addDays(wk,di));});
+  });
+  return set;
+}
+// current = run ending today (or yesterday while today is still open, so it doesn't read 0 all morning)
+function sugarStreaks(set){
+  const t=today();
+  let cur=0,start=set.has(t)?t:addDays(t,-1);
+  for(let d=start;set.has(d);d=addDays(d,-1))cur++;
+  const days=[...set].sort();let best=0,run=0,prev=null;
+  days.forEach(d=>{run=(prev&&addDays(prev,1)===d)?run+1:1;if(run>best)best=run;prev=d;});
+  return {cur,best,total:set.size};
 }
 
 function toggleDayDone(weekKey,i){
@@ -15560,7 +15603,8 @@ function getTennisTrends(){
   const plannedTennisDays=new Set();
   Object.keys(planData).forEach(weekKey=>{
     (Array.isArray(planData[weekKey])?planData[weekKey]:[]).forEach((d,di)=>{
-      const dayDate=d.date||addDays(weekKey,di);
+            if(!d)return;
+const dayDate=d.date||addDays(weekKey,di);
       (d.sessions||[]).forEach(ps=>{
         if(!ps||ps.trainingType!=='tennis')return;
         plannedTennisDays.add(dayDate);
