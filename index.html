@@ -23,6 +23,7 @@
   --plan:#6d28d9;--plan-dim:#ede9fe;--plan-glow:rgba(109,40,217,.12);
   --tennis:#7c3aed;--tennis-dim:rgba(167,139,250,.15);--tennis-glow:rgba(167,139,250,.12);
   --red:#dc2626;--yellow:#b45309;--green:#15803d;
+  --music:#db2777;--music-dim:rgba(219,39,119,.12);
   --radius:14px;--radius-sm:9px;--nav-h:68px;
 }
 html,body{height:100%;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,sans-serif;font-size:15px;line-height:1.5;overflow-x:hidden}
@@ -49,6 +50,11 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:system-
 .nav-btn.active.plan{color:var(--plan)}
 .nav-btn.active.tennis .icon{background:var(--tennis-dim)}
 .nav-btn.active.tennis{color:var(--tennis)}
+.nav-btn.active.music .icon{background:var(--music-dim)}
+.nav-btn.active.music{color:var(--music)}
+/* 7 nav buttons: slightly tighter labels + icon pills so 'Climbing' still fits at 390px */
+#nav .nav-btn{font-size:9px;letter-spacing:.02em}
+#nav .nav-btn .icon{padding:4px 10px}
 
 /* ── Header ── */
 .page-header{margin-bottom:12px;padding-top:4px}
@@ -63,6 +69,13 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:system-
 #tab-climb .card{border-left:4px solid var(--climb)}
 #tab-rehab .card{border-left:4px solid var(--rehab)}
 #tab-plan .card{border-left:4px solid var(--plan)}
+#tab-music .card{border-left:4px solid var(--music)}
+.mu-clock{font-size:52px;font-weight:800;letter-spacing:1px;font-variant-numeric:tabular-nums;margin:6px 0 10px}
+.mu-chips{display:flex;flex-wrap:wrap;gap:6px}
+.mu-chip{border:1.5px solid var(--border);background:var(--surface2);color:var(--text);border-radius:16px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.mu-chip.active{background:var(--music);border-color:var(--music);color:#fff}
+.mu-row{display:flex;gap:6px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--border)}
+.mu-row:last-of-type{border-bottom:none}
 #tab-tennis .card{border-left:4px solid var(--tennis)}
 
 /* ── Buttons ── */
@@ -1238,6 +1251,15 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
     </div>
 
     </div>
+
+    <!-- 🎵 MUSIC TAB -->
+    <div id="tab-music" class="tab-panel">
+      <div class="page-header">
+        <h1>🎵 Music</h1>
+        <p>Drums &amp; bass practice — timer + log</p>
+      </div>
+      <div id="mu-body"></div>
+    </div>
   </div>
 
   <!-- BOTTOM NAV -->
@@ -1259,6 +1281,9 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
     </button>
     <button class="nav-btn tennis" onclick="switchTab('tennis')" role="tab" aria-selected="false" aria-label="Tennis">
       <span class="icon">🎾</span>Tennis
+    </button>
+    <button class="nav-btn music" onclick="switchTab('music')" role="tab" aria-selected="false" aria-label="Music">
+      <span class="icon">🎵</span>Music
     </button>
   </nav>
 </div>
@@ -2315,7 +2340,7 @@ const DATA_KEYS=['gym_sessions','gym_templates','fb_sessions','fb_templates',
   'gym_macro_data','gym_assessments','stretch_sessions','self_assessments',
   'gym_height','tennis_matches','tennis_overlay','tennis_merges','custom_gyms','fb_custom_ex',
   'custom_exercises','training_cycle','planned_sessions','exercise_overrides','tennis_serve_sessions','climb_projects',
-  'gym_reports','climb_ladder'];
+  'gym_reports','climb_ladder','music_sessions'];
 
 function exportAllData(){
   const data={};
@@ -2850,6 +2875,7 @@ function switchTab(tab){
   // Tennis always lands on the hub (Jo's choice 2026-07-29) — the old
   // history/stats screen is now the 'matches' sub-view.
   if(tab==='tennis')tennisGo('hub');
+  if(tab==='music')renderMusic();
 }
 
 // ══════════════════════════════════════════════════
@@ -15678,6 +15704,245 @@ function getDelta(last,current){
 }
 
 // ══════════════════════════════════════════════════
+// ══════════════════════════════════════════════════
+//  🎵 MUSIC TAB — Drums & Bass practice log + timer (2026-12-09)
+// ══════════════════════════════════════════════════
+// Sessions live in the synced key `music_sessions` (in DATA_KEYS, written with DB.set → safe-sync).
+// The running timer is a per-device draft `_music_timer` in RAW localStorage (NOT in DATA_KEYS, never
+// counts as a change). It stores TIMESTAMPS, not a counter, so a sleeping screen or a reload can't lose time.
+const MU_KEY='music_sessions', MU_TIMER_KEY='_music_timer', MU_INST_KEY='_music_inst';
+const MU_INSTRUMENTS={drums:{label:'Drums',icon:'🥁'},bass:{label:'Bass',icon:'🎸'}};
+const MU_FOCUS={
+  drums:['Rudiments','Grooves','Fills','Songs','Tempo / metronome','Reading'],
+  bass:['Scales','Finger technique','Groove / timing','Songs','Theory','Ear training']
+};
+let _muInterval=null, _muForm=null, _muShowAll=false;
+
+function _muLocalDate(ms){const d=new Date(ms==null?Date.now():ms);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function _muMonday(ds){const d=new Date(ds+'T12:00:00');d.setDate(d.getDate()-((d.getDay()+6)%7));return _muLocalDate(d.getTime());}
+function muSessions(){const a=DB.get(MU_KEY);return Array.isArray(a)?a.filter(x=>x&&typeof x==='object'):[];}
+function _muInst(){let v='drums';try{v=localStorage.getItem(MU_INST_KEY)||'drums';}catch(e){}return MU_INSTRUMENTS[v]?v:'drums';}
+function _muFmt(m){m=Math.round(+m||0);return m>=60?Math.floor(m/60)+'h '+String(m%60).padStart(2,'0')+'m':m+' min';}
+function _muClock(ms){const s=Math.floor(ms/1000),h=Math.floor(s/3600),m=Math.floor(s%3600/60),p=n=>String(n).padStart(2,'0');return (h?h+':':'')+p(m)+':'+p(s%60);}
+
+// ── timer (timestamps) ──
+function _muTimer(){try{const t=JSON.parse(localStorage.getItem(MU_TIMER_KEY));return t&&t.startedAt&&MU_INSTRUMENTS[t.instrument]?t:null;}catch(e){return null;}}
+function _muSaveTimer(t){try{if(t)localStorage.setItem(MU_TIMER_KEY,JSON.stringify(t));else localStorage.removeItem(MU_TIMER_KEY);}catch(e){}}
+function _muElapsedMs(t,now){
+  if(!t)return 0;
+  const end=t.stoppedAt||now||Date.now();
+  let paused=t.pausedMs||0;
+  if(t.pausedAt&&!t.stoppedAt)paused+=end-t.pausedAt;
+  return Math.max(0,end-t.startedAt-paused);
+}
+function muPickInstrument(i){
+  if(!MU_INSTRUMENTS[i]||_muTimer())return;
+  try{localStorage.setItem(MU_INST_KEY,i);}catch(e){}
+  renderMusic();
+}
+function muStart(){
+  if(_muTimer())return;
+  _muSaveTimer({instrument:_muInst(),startedAt:Date.now(),pausedMs:0,pausedAt:null,stoppedAt:null});
+  renderMusic();
+}
+function muPause(){
+  const t=_muTimer();if(!t||t.stoppedAt)return;
+  if(t.pausedAt){t.pausedMs=(t.pausedMs||0)+(Date.now()-t.pausedAt);t.pausedAt=null;}
+  else t.pausedAt=Date.now();
+  _muSaveTimer(t);renderMusic();
+}
+function muStop(){
+  const t=_muTimer();if(!t||t.stoppedAt)return;
+  const now=Date.now();
+  if(t.pausedAt){t.pausedMs=(t.pausedMs||0)+(now-t.pausedAt);t.pausedAt=null;}
+  t.stoppedAt=now;_muSaveTimer(t);
+  _muForm=null; // _muHtml rebuilds the finish form from the stopped timer
+  renderMusic();window.scrollTo(0,0);
+}
+function muCancelTimer(){
+  if(!confirm('Throw away this practice time?'))return;
+  _muSaveTimer(null);_muForm=null;renderMusic();
+}
+
+// ── form (finish a timed session / add by hand / edit) ──
+function _muPersistForm(){
+  const f=_muForm;if(!f||!f.fromTimer)return;
+  const t=_muTimer();if(!t)return;
+  t.form={mins:f.mins,focus:f.focus,notes:f.notes};_muSaveTimer(t);
+}
+function muManual(){
+  _muForm={id:null,instrument:_muInst(),date:_muLocalDate(),mins:'',focus:[],notes:'',fromTimer:false};
+  renderMusic();
+}
+function muEdit(id){
+  if(_muTimer()){toast('Finish or cancel the timer first');return;}
+  const s=muSessions().find(x=>String(x.id)===String(id));if(!s)return;
+  _muForm={id:s.id,instrument:MU_INSTRUMENTS[s.instrument]?s.instrument:'drums',date:s.date||_muLocalDate(),mins:String(s.mins||''),
+    focus:Array.isArray(s.focus)?s.focus.slice():[],notes:s.notes||'',fromTimer:false};
+  renderMusic();window.scrollTo(0,0);
+}
+function muField(k,v){if(!_muForm)return;_muForm[k]=v;_muPersistForm();}
+function muFormInst(i){
+  if(!_muForm||!MU_INSTRUMENTS[i])return;
+  _muForm.instrument=i;
+  _muForm.focus=_muForm.focus.filter(x=>MU_FOCUS[i].indexOf(x)>=0);
+  renderMusic();
+}
+function muToggleFocus(name,el){
+  if(!_muForm)return;
+  const i=_muForm.focus.indexOf(name);
+  if(i>=0)_muForm.focus.splice(i,1);else _muForm.focus.push(name);
+  if(el)el.classList.toggle('active',i<0); // DOM only, so typed text/focus isn't disturbed
+  _muPersistForm();
+}
+function muCloseForm(){
+  const f=_muForm;if(!f)return;
+  if(f.fromTimer){ // a finished timer: closing = throwing the time away
+    if(!confirm('Throw away this practice time?'))return;
+    _muSaveTimer(null);
+  }
+  _muForm=null;renderMusic();
+}
+function muSaveForm(){
+  const f=_muForm;if(!f)return;
+  const mins=parseInt(f.mins,10);
+  if(!(mins>=1&&mins<=600)){toast('Minutes: 1–600');return;}
+  if(!f.date){toast('Pick a date');return;}
+  const notes=(f.notes||'').trim(), focus=f.focus.slice();
+  const list=muSessions();
+  if(f.id){
+    const i=list.findIndex(x=>String(x.id)===String(f.id));
+    if(i<0){toast('Session not found');return;}
+    list[i]=Object.assign({},list[i],{instrument:f.instrument,date:f.date,mins,focus,notes});
+  }else{
+    list.unshift({id:'mu'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),instrument:f.instrument,date:f.date,
+      mins,focus,notes,timed:!!f.fromTimer,createdAt:Date.now()});
+  }
+  DB.set(MU_KEY,list);
+  if(f.fromTimer)_muSaveTimer(null);
+  _muForm=null;
+  toast('✅ Saved · '+_muFmt(mins)+' '+MU_INSTRUMENTS[f.instrument].label);
+  renderMusic();window.scrollTo(0,0);
+}
+function muDelete(id){
+  const list=muSessions();
+  const i=list.findIndex(x=>String(x.id)===String(id));if(i<0)return;
+  const removed=list.splice(i,1)[0];
+  DB.set(MU_KEY,list);renderMusic();
+  pushUndo('Session deleted',()=>{const l=muSessions();l.splice(Math.min(i,l.length),0,removed);DB.set(MU_KEY,l);renderMusic();});
+}
+function muShowAll(){_muShowAll=true;renderMusic();}
+
+// ── stats (derived, nothing stored) ──
+function _muStats(list){
+  const todayS=_muLocalDate(),mon=_muMonday(todayS),out={};
+  Object.keys(MU_INSTRUMENTS).forEach(k=>{out[k]={week:0,weekSess:0,days:{},total:0,sess:0};});
+  list.forEach(s=>{
+    const o=out[s.instrument];if(!o)return;
+    const m=+s.mins||0;o.total+=m;o.sess++;
+    if(s.date&&s.date>=mon&&s.date<=todayS){o.week+=m;o.weekSess++;o.days[s.date]=1;}
+  });
+  return out;
+}
+
+// ── render ──
+function renderMusic(){
+  const body=document.getElementById('mu-body');if(!body)return;
+  clearInterval(_muInterval);_muInterval=null;
+  let h;
+  try{h=_muHtml();}catch(e){h='<div class="card">Couldn’t draw the Music tab: '+esc(e&&e.message)+'</div>';}
+  body.innerHTML=h;
+  const t=_muTimer();
+  if(t&&!t.stoppedAt&&!t.pausedAt)_muInterval=setInterval(_muTick,1000);
+}
+function _muTick(){
+  const el=document.getElementById('mu-clock');
+  if(!el||currentTab!=='music'){clearInterval(_muInterval);_muInterval=null;return;}
+  const t=_muTimer();
+  if(!t||t.stoppedAt){clearInterval(_muInterval);_muInterval=null;return;}
+  el.textContent=_muClock(_muElapsedMs(t));
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&currentTab==='music')_muTick();});
+
+function _muSeg(cur,handler){
+  return `<div class="segment" style="margin-bottom:10px">${Object.keys(MU_INSTRUMENTS).map(k=>
+    `<button class="seg-btn${k===cur?' active':''}" onclick="${handler}('${k}')">${MU_INSTRUMENTS[k].icon} ${MU_INSTRUMENTS[k].label}</button>`).join('')}</div>`;
+}
+function _muFormHtml(t){
+  const f=_muForm,I=MU_INSTRUMENTS[f.instrument];
+  const title=f.id?'✏️ Edit session':f.fromTimer?'🎉 Nice — practice finished':'➕ Add a session';
+  const sub=f.fromTimer&&t?`<div style="font-size:13px;color:var(--muted);margin:2px 0 8px">Timer said <b>${esc(_muClock(_muElapsedMs(t)))}</b> — adjust the minutes if needed.</div>`:'';
+  return `<div class="card"><div style="font-size:16px;font-weight:800">${title}</div>${sub}
+    ${f.fromTimer?`<div style="font-size:15px;font-weight:800;margin:6px 0 8px">${I.icon} ${esc(I.label)}</div>`:_muSeg(f.instrument,'muFormInst')}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <div class="form-group"><label>Date</label><input type="date" value="${esc(f.date)}" onchange="muField('date',this.value)"></div>
+      <div class="form-group"><label>Minutes</label><input inputmode="numeric" value="${esc(f.mins)}" placeholder="30" onfocus="this.select()" oninput="muField('mins',this.value)"></div>
+    </div>
+    <div class="form-group"><label>What did you practise?</label>
+      <div class="mu-chips">${MU_FOCUS[f.instrument].map(n=>`<button type="button" class="mu-chip${f.focus.indexOf(n)>=0?' active':''}" data-f="${esc(n)}" onclick="muToggleFocus(this.dataset.f,this)">${esc(n)}</button>`).join('')}</div></div>
+    <div class="form-group"><label>Notes</label><textarea rows="2" placeholder="e.g. paradiddles at 80 bpm, fill in the chorus" oninput="muField('notes',this.value)">${esc(f.notes)}</textarea></div>
+    <div style="display:flex;gap:8px">
+      <button class="btn" style="flex:1;justify-content:center;background:var(--music);color:#fff" onclick="muSaveForm()">💾 ${f.id?'Update':'Save'}</button>
+      <button class="btn" style="background:var(--surface2);color:var(--muted)" onclick="muCloseForm()">${f.fromTimer?'Discard':'Cancel'}</button>
+    </div></div>`;
+}
+function _muTimerHtml(t){
+  const I=MU_INSTRUMENTS[t.instrument],paused=!!t.pausedAt;
+  return `<div class="card" style="text-align:center">
+    <div style="font-size:13px;font-weight:800;color:var(--music)">${I.icon} ${esc(I.label)} ${paused?'— paused':'— practising'}</div>
+    <div id="mu-clock" class="mu-clock">${esc(_muClock(_muElapsedMs(t)))}</div>
+    <div style="display:flex;gap:8px;margin-top:6px">
+      <button class="btn" style="flex:1;justify-content:center;background:var(--surface2);color:var(--text);border:1px solid var(--border)" onclick="muPause()">${paused?'▶ Resume':'⏸ Pause'}</button>
+      <button class="btn" style="flex:2;justify-content:center;background:var(--music);color:#fff" onclick="muStop()">⏹ Finish</button>
+    </div>
+    <button class="btn" style="margin-top:8px;background:none;color:var(--muted);font-size:12px;padding:4px 8px" onclick="muCancelTimer()">Cancel — don’t save</button></div>`;
+}
+function _muStartHtml(){
+  const k=_muInst(),I=MU_INSTRUMENTS[k];
+  return `<div class="card">${_muSeg(k,'muPickInstrument')}
+    <button class="btn" style="width:100%;justify-content:center;background:var(--music);color:#fff;font-size:16px;padding:14px" onclick="muStart()">▶ Start practising ${esc(I.label)}</button>
+    <div style="text-align:center;margin-top:8px"><button class="btn" style="background:none;color:var(--muted);font-size:12px;padding:4px 8px" onclick="muManual()">＋ Add a session by hand</button></div></div>`;
+}
+function _muStatsHtml(list){
+  if(!list.length)return '';
+  const st=_muStats(list);
+  return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">${Object.keys(MU_INSTRUMENTS).map(k=>{
+    const o=st[k],I=MU_INSTRUMENTS[k],days=Object.keys(o.days).length;
+    return `<div class="card" style="margin:0"><div style="font-weight:800">${I.icon} ${esc(I.label)}</div>
+      <div style="font-size:20px;font-weight:800;margin:4px 0 0">${esc(_muFmt(o.week))}</div>
+      <div style="font-size:12px;color:var(--muted)">this week · ${o.weekSess} session${o.weekSess===1?'':'s'} · ${days} day${days===1?'':'s'}</div>
+      <div style="font-size:12px;color:var(--muted);margin-top:4px">All time: ${esc(_muFmt(o.total))} · ${o.sess}</div></div>`;}).join('')}</div>`;
+}
+function _muHistoryHtml(list){
+  if(!list.length)return '<div style="text-align:center;color:var(--muted);font-size:13px;padding:6px 8px">No practice logged yet — start the timer when you sit down at the kit or the bass.</div>';
+  const sorted=list.slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))||(b.createdAt||0)-(a.createdAt||0));
+  const shown=_muShowAll?sorted:sorted.slice(0,30);
+  return `<div class="card"><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">History</div>
+    ${shown.map(s=>{const I=MU_INSTRUMENTS[s.instrument]||{icon:'🎵',label:esc(s.instrument||'')},foc=Array.isArray(s.focus)?s.focus:[];
+      return `<div class="mu-row"><div style="flex:1;min-width:0">
+        <div style="font-weight:800">${I.icon} ${esc(_muFmt(s.mins))}${s.timed?' <span style="font-weight:400;color:var(--muted)">⏱</span>':''} <span style="font-weight:600;color:var(--muted);font-size:12px">· ${esc(fmtDate(s.date))}</span></div>
+        ${foc.length?`<div style="font-size:12px;color:var(--music);font-weight:700">${foc.map(esc).join(' · ')}</div>`:''}
+        ${s.notes?`<div style="font-size:12px;color:var(--muted);overflow-wrap:anywhere">${esc(s.notes)}</div>`:''}</div>
+        <button class="sv-x" onclick="muEdit('${esc(s.id)}')" aria-label="Edit session">✏️</button><button class="sv-x" onclick="muDelete('${esc(s.id)}')" aria-label="Delete session">🗑</button></div>`;}).join('')}
+    ${!_muShowAll&&sorted.length>30?`<button class="btn" style="width:100%;justify-content:center;margin-top:8px;background:var(--surface2);color:var(--text)" onclick="muShowAll()">Show all ${sorted.length}</button>`:''}</div>`;
+}
+function _muHtml(){
+  const t=_muTimer(),list=muSessions();
+  // a timer that was stopped but never saved (e.g. app reloaded on the finish screen) → rebuild its form
+  if(!_muForm&&t&&t.stoppedAt){
+    const f=t.form||{};
+    _muForm={id:null,instrument:t.instrument,date:_muLocalDate(t.startedAt),
+      mins:f.mins!=null?String(f.mins):String(Math.max(1,Math.round(_muElapsedMs(t)/60000))),
+      focus:Array.isArray(f.focus)?f.focus:[],notes:f.notes||'',fromTimer:true};
+  }
+  let h='';
+  if(_muForm)h+=_muFormHtml(t&&t.stoppedAt?t:null);
+  else if(t)h+=_muTimerHtml(t);
+  else h+=_muStartHtml();
+  h+=_muStatsHtml(list)+_muHistoryHtml(list);
+  return h;
+}
+
 document.addEventListener('DOMContentLoaded',async ()=>{
   syncCustomExercises(); // merge user-added library entries before any render
   document.getElementById('gym-date').value=today();
