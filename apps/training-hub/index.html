@@ -568,6 +568,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
       <div class="home-section">
         <div class="home-section-title">Tennis Momentum</div>
         <div id="home-motivation-tennis"></div>
+        <div id="home-motivation-music"></div>
       </div>
 
       <!-- DATA MANAGEMENT -->
@@ -12039,11 +12040,11 @@ function renderPlanner(){
       const after=sessions.slice(1).map((s,si)=>
         buildSessionSlotHTML(weekKey,i,si+1,s,slotLabels[si+1]||'Evening',`removePlanSession('${weekKey}',${i},${si+1})`)
       ).join('');
-      bodyContent=before+workBlock+after+addBtn+_planDayButtonsHtml(d);
+      bodyContent=before+workBlock+after+addBtn+_muPlanBlockHtml(weekKey,i,d)+_planDayButtonsHtml(d);
     } else {
       bodyContent=sessions.map((s,si)=>
         buildSessionSlotHTML(weekKey,i,si,s,slotLabels[si]||('Session '+(si+1)),`removePlanSession('${weekKey}',${i},${si})`)
-      ).join('')+addBtn+_planDayButtonsHtml(d);
+      ).join('')+addBtn+_muPlanBlockHtml(weekKey,i,d)+_planDayButtonsHtml(d);
     }
 
     return `
@@ -12073,6 +12074,7 @@ function renderPlanner(){
             if(!beforeLabel&&!afterLabel)parts+=`<span style="color:var(--muted2);font-style:italic">Tap to plan</span>`;
             return parts;
           })()}
+          ${_muPlanBadge(d)}
         </div>
         <div style="display:flex;align-items:center;gap:6px;margin-left:auto;flex-shrink:0">
           <div class="day-sugar ${d.sugarFree?'sugarfree':''}" title="${d.sugarFree?'Sugar-free day ✓ (tap to undo)':'Mark sugar-free day'}"
@@ -15231,6 +15233,7 @@ function renderHome(){
   renderHomeTodayFocus();
   renderHomeWeekCalendar();
   renderHomeMotivation();
+  try{renderHomeMusic();}catch(e){console.error('music',e);}
   updateStorageInfo();
   // Sync is always active (Supabase, no token needed)
   const ss=document.getElementById('sync-setup');
@@ -15336,6 +15339,7 @@ function renderHomeWeekCalendar(){
   let activeDays=0;
   let html='';
   let _bands; try{_bands=loadBands();}catch(e){_bands=LOAD_FALLBACK_BANDS;}
+  let _muLog={}; try{_muLog=_muLoggedByDate();}catch(e){}
 
   for(let idx=0;idx<7;idx++){
     const dayData=plan?plan[idx]:null;
@@ -15363,6 +15367,10 @@ function renderHomeWeekCalendar(){
       if(ic&&!sessionIcons.includes(ic))sessionIcons.push(ic);
       if(countedSports.includes(type))hasCountedSport=true;
     });
+
+    // 🎵 Music (2026-12-09): planned (day field) or logged practice. Deliberately NOT a counted sport, so it never touches Active days or load.
+    try{const pm=_muPlannedFor(dayData),lg=_muLog[date];
+      if((pm.drums||pm.bass||(lg&&lg.total))&&!sessionIcons.includes('🎵'))sessionIcons.push('🎵');}catch(e){}
 
     if(hasCountedSport) activeDays++;
 
@@ -15941,6 +15949,96 @@ function _muHtml(){
   else h+=_muStartHtml();
   h+=_muStatsHtml(list)+_muHistoryHtml(list);
   return h;
+}
+
+// ── 🎵 Music in Planner / Home (2026-12-09) ──
+// Planned practice is a DAY-LEVEL field on the planner day, `music:{drums:30,bass:20}` (minutes) — the same
+// pattern as `sugarFree` and the work shift. It is deliberately NOT a session in `day.sessions`, so the
+// Week Check, hard days, rest/recovery days, training load (AU), Active days and Week/Month totals never see it.
+function _muPlannedFor(d){
+  const m=d&&d.music;
+  if(!m||typeof m!=='object')return {drums:0,bass:0};
+  return {drums:Math.max(0,parseInt(m.drums,10)||0),bass:Math.max(0,parseInt(m.bass,10)||0)};
+}
+function _muLoggedByDate(){
+  const o={};
+  muSessions().forEach(s=>{
+    if(!s.date)return;
+    const x=o[s.date]=o[s.date]||{drums:0,bass:0,total:0};
+    const m=+s.mins||0;
+    if(s.instrument==='drums'||s.instrument==='bass')x[s.instrument]+=m;
+    x.total+=m;
+  });
+  return o;
+}
+function _muPlanBadge(d){
+  try{
+    const p=_muPlannedFor(d),lg=_muLoggedByDate()[d&&d.date]||{total:0},plan=p.drums+p.bass;
+    if(!plan&&!lg.total)return '';
+    const done=plan&&lg.total>=plan;
+    return `<span class="day-activity-badge" style="color:var(--music)" title="Music practice${plan?' — planned '+plan+' min':''}${lg.total?' · logged '+Math.round(lg.total)+' min':''}">🎵 ${plan?plan+'m':Math.round(lg.total)+'m'}${done?' ✓':''}</span>`;
+  }catch(e){return '';}
+}
+function _muPlanBlockHtml(weekKey,i,d){
+  try{
+    const p=_muPlannedFor(d),lg=_muLoggedByDate()[d.date]||{drums:0,bass:0};
+    const row=k=>{
+      const I=MU_INSTRUMENTS[k],done=Math.round(lg[k]||0);
+      return `<div style="display:flex;align-items:center;gap:6px"><span style="font-size:14px">${I.icon}</span>
+        <input type="number" inputmode="numeric" min="0" max="600" value="${p[k]||''}" placeholder="0" style="width:64px;font-size:13px"
+          onchange="savePlanMusic('${weekKey}',${i},'${k}',this.value)">
+        <span class="text-xs-muted">min${done?` · <b style="color:var(--music)">${done} logged${p[k]&&done>=p[k]?' ✓':''}</b>`:''}</span></div>`;
+    };
+    return `<div style="background:var(--music-dim);border:1px solid #db277733;border-radius:var(--radius-sm);padding:10px 12px;margin-top:8px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <span style="font-size:12px;font-weight:600;color:var(--music)">🎵 Practice plan</span>${row('drums')}${row('bass')}</div>`;
+  }catch(e){return '';}
+}
+function savePlanMusic(weekKey,i,inst,val){
+  if(!MU_INSTRUMENTS[inst])return;
+  const data=DB.planData();
+  if(!data[weekKey]||!data[weekKey][i])return;
+  const day=data[weekKey][i],n=parseInt(val,10);
+  const m=(day.music&&typeof day.music==='object')?day.music:{};
+  if(n>=1&&n<=600)m[inst]=n;else delete m[inst];
+  if(Object.keys(m).length)day.music=m;else delete day.music;
+  DB.savePlan(data);
+  try{renderPlanner();}catch(e){console.error('planner',e);}
+  requestAnimationFrame(()=>{const b=document.getElementById('day-body-'+i);if(b)b.classList.add('open');});
+  try{renderHome();}catch(e){console.error('home',e);}
+}
+// Home summary — same "last 4 weeks vs prior 4" window as Climbing / Gym / Tennis.
+function renderHomeMusic(){
+  const el=document.getElementById('home-motivation-music');if(!el)return;
+  const list=muSessions();
+  let h='<div class="motivation-sport">';
+  const agg={cur:{mins:0,sess:0,drums:0,bass:0},prev:{mins:0,sess:0,drums:0,bass:0}};
+  if(list.length){
+    const w=_rollingWindow();
+    list.forEach(s=>{
+      if(!s.date)return;
+      const slot=_inWindow(s.date,w.thisStart,w.thisEnd)?agg.cur:_inWindow(s.date,w.prevStart,w.prevEnd)?agg.prev:null;
+      if(!slot)return;
+      const m=+s.mins||0;slot.mins+=m;slot.sess++;
+      if(s.instrument==='drums'||s.instrument==='bass')slot[s.instrument]+=m;
+    });
+  }
+  if(agg.cur.mins||agg.prev.mins){
+    // getDelta() shows → whenever the earlier period is 0, so a first month of practice would not read as growth
+    const dl=(p,c)=>(!p&&c>0)?{text:'▲ New',dir:'up'}:getDelta(p,c);
+    const metric=(label,val,c,p)=>`<div class="motivation-metric"><span class="motivation-metric-label">${label}</span>
+      <span class="motivation-metric-value">${val} <span class="motivation-delta ${dl(p,c).dir}">${dl(p,c).text}</span></span></div>`;
+    h+=`<div class="motivation-sport-title">🎵 Music <span style="font-size:11px;font-weight:400;color:var(--muted);margin-left:4px">last 4 weeks vs prior 4</span></div>
+      <div class="motivation-metrics">
+        ${metric('Practice time',esc(_muFmt(agg.cur.mins)),agg.cur.mins,agg.prev.mins)}
+        ${metric('Sessions',agg.cur.sess,agg.cur.sess,agg.prev.sess)}
+        ${agg.cur.drums||agg.prev.drums?metric('🥁 Drums',esc(_muFmt(agg.cur.drums)),agg.cur.drums,agg.prev.drums):''}
+        ${agg.cur.bass||agg.prev.bass?metric('🎸 Bass',esc(_muFmt(agg.cur.bass)),agg.cur.bass,agg.prev.bass):''}
+      </div>`;
+  }else{
+    h+='<div class="motivation-sport-title">🎵 Music</div><p class="text-sm-muted">'+(list.length?'No practice in the last 8 weeks':'No music practice yet')+'</p>';
+  }
+  h+='</div>';
+  el.innerHTML=h;
 }
 
 document.addEventListener('DOMContentLoaded',async ()=>{
