@@ -13567,6 +13567,32 @@ function _refreshSeasonViews(){
 }
 
 // ── Rendering ────────────────────────────────────────────────────────────────
+// Sugar rule (2026-12-10, Jo chose A + rule 1): at most 2 sugar days per Mon-Sun week.
+// A tick = sugar-free day. A PAST day with no tick counts as a sugar day (a forgotten tick costs you - tick it
+// afterwards to fix it); today stays open until it has passed; future days aren't counted.
+const SUGAR_DAYS_ALLOWED=2;
+function sugarWeekStatus(mon){
+  const set=_sugarDays(),t=today();
+  let free=0,used=0,open=0;
+  for(let i=0;i<7;i++){
+    const d=addDays(mon,i);
+    if(set.has(d))free++;
+    else if(d<t)used++;
+    else if(d===t)open++;
+  }
+  return {free,used,open,left:Math.max(0,SUGAR_DAYS_ALLOWED-used),over:Math.max(0,used-SUGAR_DAYS_ALLOWED)};
+}
+function sugarRuleRowHtml(mon){
+  try{
+    const st=sugarWeekStatus(mon);
+    let col='var(--text,inherit)',tag='';
+    if(st.over>0){col='#e11d48';tag=` · over by ${st.over}`;}
+    else if(st.used===SUGAR_DAYS_ALLOWED){col='#d29922';tag=' · none left';}
+    else if(st.used>0)tag=` · ${st.left} left`;
+    const val=`<span style="color:${col}">${st.used}/${SUGAR_DAYS_ALLOWED} sugar days used</span> · ${st.free} sugar-free${tag}${st.open?' <span style="color:var(--muted);font-weight:400">(today still open)</span>':''}`;
+    return `<div style="display:flex;gap:8px;font-size:13px;padding:3px 0" title="Max ${SUGAR_DAYS_ALLOWED} sugar days a week. A 🍬 tick = sugar-free day; a past day with no tick counts as a sugar day."><span style="width:20px;text-align:center">🍬</span><span style="color:var(--muted);min-width:78px">Sugar</span><span style="font-weight:600">${val}</span></div>`;
+  }catch(e){return '';}
+}
 function _cycleRulesHtml(w){
   const row=(icon,label,val)=>`<div style="display:flex;gap:8px;font-size:13px;padding:3px 0"><span style="width:20px;text-align:center">${icon}</span><span style="color:var(--muted);min-width:78px">${label}</span><span style="font-weight:600">${val}</span></div>`;
   return row('💪','Gym',`${w.gym} · ${w.gymFreq||'2×/week'}`)
@@ -13606,7 +13632,7 @@ function seasonWeekCardHtml(cw,opts={}){
       ${opts.settings?`<button class="btn btn-ghost btn-sm" onclick="toggleCycleSettings()" aria-label="Season settings">⚙️</button>`:''}
     </div>
     ${_seasonBarHtml(cw.segs,cw.weekStart)}
-    <div style="margin-top:6px">${_cycleRulesHtml(w)}</div>
+    <div style="margin-top:6px">${_cycleRulesHtml(w)}${opts.noSugar?'':sugarRuleRowHtml(cw.weekStart)}</div>
     <div class="text-xs-muted" style="margin-top:6px">${next?`Next: ${_segLabel(next)} from ${_fmtShort(next.start)} (${next.weeks} wk${next.weeks>1?'s':''})`:'Last week of the season — plan the next one in ⚙️'}</div>
     ${opts.extra||''}
   </div>`;
@@ -13701,7 +13727,7 @@ function renderHomeCycle(){
 function seasonMacroTabHtml(sport){
   const cw=cycleNow();
   const intro=`<div class="card" style="margin-bottom:12px;font-size:13px">🔄 <b>Season plan is on</b> — gym and climbing share one plan with a deload week after every block. ${sport==='gym'?'Gym':'Climbing'} phases are set per block below. <span class="text-xs-muted">(The old ${sport} macro dates are kept and come back if you turn the season off.)</span></div>`;
-  const now=cw?seasonWeekCardHtml(cw,{compact:true}):'';
+  const now=cw?seasonWeekCardHtml(cw,{compact:true,noSugar:true}):'';
   return intro+now+`<div class="card">${seasonEditorHtml()}</div>`;
 }
 
