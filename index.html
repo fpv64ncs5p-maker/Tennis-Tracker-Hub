@@ -9335,28 +9335,32 @@ function renderClimbHistory(){
     const totalMvs=mvsRoutes.reduce((a,r)=>a+r.movements*(r.climbedDown?2:1),0);
     const totalMvsCount=mvsRoutes.reduce((a,r)=>a+(r.climbedDown?2:1),0);
     const avgMvs=totalMvsCount>0?Math.round(totalMvs/totalMvsCount):0;
-    let meta=s.gym;
+    // 2026-12-13: gym-style row — date, gym, a stat strip (time range, duration,
+    // routes, metres, movements) and tag pills for the details (type, boards, ARC, sends).
+    const _hm=m=>{m=Math.round(Number(m)||0);return (Math.floor(m/60)>0?Math.floor(m/60)+'h ':'')+(m%60)+'min';};
+    const boardMvs=_climbBoardMoves(s);
+    const allMvs=totalMvs+boardMvs;
+    const chips=[];
+    if(s.startTime&&s.endTime) chips.push(`🕐 ${esc(s.startTime)}–${esc(s.endTime)}`);
+    if(s.duration) chips.push(`⏱ ${_hm(s.duration)}`);
+    if(routes.length) chips.push(`🧗 ${totalRouteCount} routes`);
+    if(meters>0) chips.push(`📏 ${meters>=1000?(meters/1000).toFixed(1)+' km':meters+' m'}`);
+    if(allMvs>0) chips.push(`✋ ${allMvs} mv`);
+    const tags=[];
     if(s.blocks){
       const routeBlocks=s.blocks.filter(b=>b.type==='routes');
-      if(routeBlocks.length){
-        const types=[...new Set(routeBlocks.map(b=>b.climbingType||'—'))].join(', ');
-        meta+=` · ${types}`;
-      }
+      [...new Set(routeBlocks.map(b=>b.climbingType||''))].filter(Boolean).forEach(t=>tags.push(esc(t)));
+      s.blocks.filter(b=>b.type==='board').forEach(b=>tags.push('🟫 '+esc(b.board||'Board')+(b.angle?` ${esc(b.angle)}°`:'')));
+      s.blocks.filter(b=>b.type==='arc').forEach(b=>tags.push('ARC '+esc(b.arcDuration||'?')+' min'));
     }
-    if(routes.length) meta+=` · ${totalRouteCount} routes${downclimbs?` (${downclimbs}↕)`:''} · ${sends} sends`;
-    if(meters>0) meta+=` · ${meters>=1000?(meters/1000).toFixed(1)+'km':meters+'m'}`;
-    const boardMvs=_climbBoardMoves(s);
-    if(totalMvs+boardMvs>0) meta+=` · ${totalMvs+boardMvs} mv${avgMvs?` (~${avgMvs}/rt)`:''}${boardMvs?` · 🟫 ${boardMvs}`:''}`;
-    if(s.blocks){
-      const boards=s.blocks.filter(b=>b.type==='board');
-      if(boards.length) meta+=' · '+boards.map(b=>b.board+(b.angle?` ${b.angle}°`:'')).join(', ');
-      const arcs=s.blocks.filter(b=>b.type==='arc');
-      if(arcs.length) meta+=' · ARC '+arcs.map(b=>b.arcDuration||'?').join('+')+' min';
-    }
-    if(s.duration) meta+=` · ${s.duration} min`;
+    if(routes.length) tags.push(`${sends} sends`);
+    if(downclimbs) tags.push(`${downclimbs} down-climbs`);
+    if(avgMvs) tags.push(`~${avgMvs} mv/route`);
+    if(boardMvs) tags.push(`🟫 ${boardMvs} board mv`);
     return `<div class="session-item" onclick="showSessionDetail('climb','${s.id}')">
-      <div class="session-date">${fmtDate(s.date)}</div>
-      <div class="session-meta">${meta}</div>
+      <div class="session-date">${fmtDate(s.date)}${s.gym?' · '+esc(s.gym):''}</div>
+      ${chips.length?`<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${chips.map(c=>`<span class="meta-chip" style="font-size:12px">${c}</span>`).join('')}</div>`:''}
+      ${tags.length?`<div class="session-tags">${tags.map(t=>`<span class="session-tag">${t}</span>`).join('')}</div>`:''}
     </div>`}).join('')
     +(remaining>0?`<button class="btn btn-ghost btn-block" style="margin-top:8px" onclick="_climbHistoryShown+=${HISTORY_PAGE_SIZE};renderClimbHistory()">Load more (${remaining} older)</button>`:'')
     +`<div style="text-align:center;font-size:11px;color:var(--muted);margin-top:6px">${sessions.length} total sessions</div>`;
