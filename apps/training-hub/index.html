@@ -1335,11 +1335,11 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
           </div>
           <div>
             <label>Reps / Time <span class="auto-badge">⚡ auto</span></label>
-            <input id="ex-reps" style="color:var(--yellow)" oninput="renderRirPreview('ex');calcSuggestedWeight()">
+            <input id="ex-reps" style="color:var(--yellow)" oninput="renderRirPreview('ex');_exAutoRest();calcSuggestedWeight()">
           </div>
           <div>
             <label>Rest <span class="auto-badge">⚡ auto</span></label>
-            <input id="ex-rest" style="color:var(--yellow)">
+            <input id="ex-rest" style="color:var(--yellow)" oninput="_exRestTouched=true">
           </div>
         </div>
         <div id="ex-sling-fields" style="display:none"></div>
@@ -1348,7 +1348,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
         <div class="form-row cols3">
           <div>
             <label>Intensity %</label>
-            <input type="number" inputmode="decimal" id="ex-intensity" value="85" min="50" max="100" step="5" oninput="calcSuggestedWeight()">
+            <input type="number" inputmode="decimal" id="ex-intensity" value="85" min="50" max="100" step="5" oninput="_exAutoRest();calcSuggestedWeight()">
           </div>
           <div>
             <label>Weight Used (kg)</label>
@@ -3101,7 +3101,7 @@ function generatePlan(){
       const rawEx=byCat[cat][0];
       // Apply phase-derived sets/reps/rest for time estimation and display
       const ex=_phaseDef && rawEx.cat!=='Warm-up'
-        ? {...rawEx, sets:_phaseDef.sets, reps:_phaseDef.reps, rest:_phaseDef.rest, perSide:exDefaultPerSide(rawEx.name)}
+        ? {...rawEx, sets:_phaseDef.sets, reps:_phaseDef.reps, rest:autoRest(_phaseDef.reps,intensity)||_phaseDef.rest, perSide:exDefaultPerSide(rawEx.name)}
         : {...rawEx, perSide:exDefaultPerSide(rawEx.name)};
       const t=exTimeSec(ex);
       if(totalSec+t<=maxSec){plan.push(ex);totalSec+=t;byCat[cat].shift();added=true;}
@@ -3292,7 +3292,7 @@ function loadPlanIntoLog(plan,intensity,phaseId){
       name:ex.name,cat:ex.cat,type:'strength',
       sets:phDef?phDef.sets:ex.sets,
       reps:phDef?phDef.reps:ex.reps,
-      rest:phDef?phDef.rest:ex.rest,
+      rest:autoRest(_reps,_pct,ex.role)||(phDef?phDef.rest:ex.rest),
       perSide:ex.perSide!==undefined?!!ex.perSide:exDefaultPerSide(ex.name),
       intensity:_pct,weight:suggestedWeight,notes:ex.notes||'',...(ex.role?{role:ex.role}:{}),...(ex.ss?{ss:true}:{})
     };
@@ -3377,19 +3377,38 @@ function renderTemplates(){
 //   heavy = the week's main prescription (e.g. Strength 4×5 @80–85%)
 //   moderate = 3×10 @ week% −10 · light = 2×12 @ week% −20 (min 50%)
 //   deload week → every role is the deload prescription (2×10 @60%).
+// ── Rest follows reps + effort (2026-12-17, Jo chose A) ──
+// Jo: a 12-rep decline crunch got the same 4' as a heavy deadlift, because rows with no role
+// inherit the WEEK's main prescription (Power = 4'). Rest is now worked out from the set itself
+// (NSCA/ACSM ranges: heavy/low reps long, moderate 1'30–2', light/high reps 1–1'30).
+//   ≤5 reps: ≥85% 4' · 80–84% 3' · 65–79% 2' · lighter 1'30"
+//   6–11 reps: ≥75% 2' · otherwise 1'30"      12+ reps: ≥70% 1'30" · otherwise 1'
+// Returns null (= keep the old rest) for timed holds, rep ranges, 'fixed' rows and anything unreadable.
+// Ballistic sets keep their long 3' (quality over fatigue); Jo can always type her own rest.
+function autoRest(reps,pct,role){
+  if(role==='fixed')return null;
+  if(role==='ballistic')return "3'";
+  const r=_plainReps(reps);
+  if(r===null||r===undefined||!(r>0)||r>30)return null;
+  const p=(pct>0)?pct:70;
+  if(r<=5)return p>=85?"4'":p>=80?"3'":p>=65?"2'":"1'30\"";
+  if(r<=11)return p>=75?"2'":"1'30\"";
+  return p>=70?"1'30\"":"1'";
+}
 function _roleDefaults(role,date){
   const w=planWeekDefFor(date||today());
   const pct=w?w.pct:currentPhaseIntensity();
   const main=w?{sets:w.sets,reps:w.reps,rest:w.rest}:(currentPhaseExDefaults()||{sets:3,reps:'10',rest:"1'30\""});
-  if((w&&w.id==='deload')||role==='heavy'||!role)return {...main,pct};
+  if((w&&w.id==='deload')||role==='heavy'||!role)return {...main,rest:autoRest(main.reps,pct)||main.rest,pct};
   // ballistic: light enough to actually accelerate, long rest, quality over fatigue.
   // Uses the week's ballistic band when the phase has one, else ~60% of the working %.
   if(role==='ballistic'){
     const bp=(w&&w.pctBallistic)||Math.max(40,Math.round(pct*0.65));
     return {sets:(w&&w.bSets)||4,reps:(w&&w.bReps)||'5',rest:(w&&w.bRest)||"3'",pct:bp};
   }
-  if(role==='moderate')return {sets:3,reps:'10',rest:"2'",pct:Math.max(50,pct-10)};
-  return {sets:2,reps:'12',rest:"1'30\"",pct:Math.max(50,pct-20)}; // light
+  if(role==='moderate'){const mp=Math.max(50,pct-10);return {sets:3,reps:'10',rest:autoRest('10',mp)||"2'",pct:mp};}
+  const lp=Math.max(50,pct-20);
+  return {sets:2,reps:'12',rest:autoRest('12',lp)||"1'30\"",pct:lp}; // light
 }
 function _applyRole(e,date){
   if(e.cat==='Warm-up'||e.type==='cardio'||e.cardio)return {...e};
@@ -3585,7 +3604,7 @@ function loadTemplate(id){
     const date=_planningCtx.date,def=exDefaultsFor(date),pct=_intensityFor(date);
     const freq={};DB.gymSessions().forEach(s=>(s.exercises||[]).forEach(e=>{if(e.name)freq[e.name]=(freq[e.name]||0)+1;}));
     const pool=EXERCISES.filter(e=>e&&e.cat&&!e.hidden&&!e.cat.startsWith('CG')&&e.cat!=='Warm-up').sort((a,b)=>(freq[b.name]||0)-(freq[a.name]||0));
-    _buildState={plan:t.exercises.map(e=>(e.cat==='Warm-up'||e.type==='cardio'||e.cardio)?{...e}:{...e,sets:def.sets,reps:def.reps,rest:def.rest,perSide:exDefaultPerSide(e.name)}),
+    _buildState={plan:t.exercises.map(e=>(e.cat==='Warm-up'||e.type==='cardio'||e.cardio)?{...e}:{...e,sets:def.sets,reps:def.reps,rest:autoRest(def.reps,pct,e.role)||def.rest,perSide:exDefaultPerSide(e.name)}),
       intensity:pct,freq,phaseDef:def,pool,
       header:{phaseLabel:'',dataSourceLabel:`⭐ From template "${esc(t.name)}" — edit it, then save`,assessBanner:'',staleBanner:''},seen:{}};
     renderBuildPlan();
@@ -3763,7 +3782,17 @@ function confirmDeleteTemplate(id){
 }
 
 // Add Exercise modal
+let _exRestTouched=false;
+// Re-work the rest from the reps + effort fields, unless Jo typed her own rest for this exercise.
+function _exAutoRest(){
+  if(_exRestTouched)return;
+  const rs=document.getElementById('ex-rest'),rp=document.getElementById('ex-reps'),it=document.getElementById('ex-intensity');
+  if(!rs||!rp||!it)return;
+  const a=autoRest(rp.value,parseFloat(it.value));
+  if(a)rs.value=a;
+}
 function openAddExercise(){
+  _exRestTouched=false;
   addExContext='gym';
   exFilterArea=''; exFilterEquip='';
   _renderExAreaChips('gym');
@@ -3885,6 +3914,8 @@ function onExerciseSelect(){
     _exBaseReps=_plainReps(phDef?phDef.reps:ex.reps);   // the rep count the % was chosen for
     // Rest priority: explicit session goal → macro phase → exercise default
     document.getElementById('ex-rest').value=_goalDefaultRest()||(phDef?phDef.rest:null)||ex.rest;
+    _exRestTouched=false;
+    _exAutoRest();
     calcSuggestedWeight();
   }
 }
