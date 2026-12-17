@@ -2664,23 +2664,51 @@ function ormFromSet(e){
   return total<=1?w:w*(1+total/30);
 }
 
+// Beat-the-suggestion estimate (2026-12-17, Jo chose A). A set with NO usable RIR says nothing
+// about the 1RM, so lifting more than suggested changed nothing for next time. Now such a set
+// counts as a FLOOR: Epley with RIR 0 (= "I was at my limit"), which can only under-read the
+// true max. It is used only when it beats the 1RM known on that date by ORM_FLOOR_MARGIN,
+// so it can raise the estimate but never lowers it, and an ordinary planned set (about the same
+// as the 1RM predicts) changes nothing. Ballistic, cardio, warm-up, sling and impact sets are
+// ignored; more than ORM_FLOOR_MAX_REPS reps is ignored (Epley drifts up there).
+const ORM_FLOOR_MARGIN=1.03, ORM_FLOOR_MAX_REPS=12;
+function ormFloorFromSet(e){
+  if(!e||e.type==='cardio'||e.cardio||e.ballistic||e.cat==='Warm-up'||e.cat==='Impact'||e.cat==='Sling')return null;
+  if(e.slingLvl||e.impactStage)return null;
+  if(ormFromSet(e)!=null)return null;                       // a usable RIR set speaks for itself
+  const w=parseFloat(_normalizeKgInput(e.weight));
+  if(!(w>0))return null;
+  const rs=String(e.reps==null?'':e.reps).trim();
+  if(!/^\d+$/.test(rs))return null;
+  const r=parseInt(rs,10);
+  if(r<1||r>ORM_FLOOR_MAX_REPS)return null;
+  return r<=1?w:w*(1+r/30);
+}
+
 // Latest 1RM per exercise: newest RIR-logged session set vs newest assessment
 // (newer date wins, tie → session). Up AND down — the latest session always wins.
+// Beat-the-suggestion sets (see ormFloorFromSet) are added chronologically, only when they
+// beat the 1RM that stood on their date.
 // Derived on the fly (never stored), so editing/deleting a session updates it.
 function currentORMMap(){
-  const map={};
+  const map={},cands={};
+  const better=(cur,cand)=>!cur||cand.date>cur.date||(cand.date===cur.date&&(
+      (cand.source==='session'&&cur.source==='assessment')||
+      (cand.source===cur.source&&cand.orm>cur.orm)));
   const consider=(name,cand)=>{
-    const cur=map[name];
-    if(!cur||cand.date>cur.date||(cand.date===cur.date&&(
-        (cand.source==='session'&&cur.source==='assessment')||
-        (cand.source===cur.source&&cand.orm>cur.orm)))){
-      map[name]=cand;
-    }
+    (cands[name]=cands[name]||[]).push(cand);
+    if(better(map[name],cand))map[name]=cand;
   };
+  const floorSets=[];
   for(const s of DB.gymSessions()){
     for(const e of (s.exercises||[])){
       const orm=ormFromSet(e);
-      if(orm==null)continue;
+      if(orm==null){
+        const f=ormFloorFromSet(e);
+        if(f!=null)floorSets.push({name:e.name,date:s.date||'',orm:f,
+          weight:parseFloat(_normalizeKgInput(e.weight)),reps:parseInt(e.reps,10)});
+        continue;
+      }
       consider(e.name,{orm,date:s.date||'',source:'session',
         weight:parseFloat(_normalizeKgInput(e.weight)),reps:parseInt(e.reps,10),rir:parseFloat(_normalizeKgInput(e.rir))});
     }
@@ -2693,6 +2721,14 @@ function currentORMMap(){
       else if(entry.weight&&entry.reps){const w=parseFloat(entry.weight),r=parseFloat(entry.reps);if(w>0&&r>0)orm=w*(1+r/30);}
       if(orm&&!isNaN(orm)&&orm>0)consider(entry.name,{orm,date:a.date||'',source:'assessment'});
     }
+  }
+  // Chronological: each beat-the-suggestion set is compared with the 1RM that stood on ITS date
+  floorSets.sort((a,b)=>a.date.localeCompare(b.date));
+  for(const f of floorSets){
+    let base=null;
+    for(const c of (cands[f.name]||[])){if(c.date<=f.date&&better(base,c))base=c;}
+    if(base&&f.orm>base.orm*ORM_FLOOR_MARGIN)
+      consider(f.name,{orm:f.orm,date:f.date,source:'session',weight:f.weight,reps:f.reps,rir:0,floor:true});
   }
   return map;
 }
@@ -2728,7 +2764,7 @@ function suggestWeightFull(exName, intensity){
       source: cur.source,
       label: (cur.source==='assessment'
         ? `📋 Assessment ${cur.date} · 1RM ${orm} kg`
-        : `📊 Current 1RM ${orm} kg · ${cur.date} (${cur.weight} kg × ${cur.reps} @ RIR ${cur.rir})`),
+        : `📊 Current 1RM ${orm} kg · ${cur.date} (${cur.weight} kg × ${cur.reps} ${cur.floor?'· no RIR, beat the suggestion':'@ RIR '+cur.rir})`),
       stale: cur.source==='assessment' && weeksDiff > 4
     };
   }
@@ -7234,7 +7270,19 @@ function renderRirPreview(prefix){
   const hint=_rpLight
     ? `At ${Math.round(_rpPct)}% you'll have more than ${RIR_MAX} reps in reserve — leave this blank. Blank means no 1RM update, which is right for a light set. Fill it in on your heavy sets.`
     : 'RIR = reps left in the tank (0 = failure). Fill it in to update your 1RM.';
-  if(String(rirRaw).trim()===''){box.textContent=hint;return;}
+  if(String(rirRaw).trim()===''){
+    let beat='';
+    try{
+      const nm=prefix==='ex'?(document.getElementById('ex-name')||{}).value
+        :((document.getElementById('edit-hist-name')||{}).textContent||'').replace('✏️','').trim();
+      const f=nm?ormFloorFromSet({type:'strength',name:nm,weight:val('weight'),reps:val('reps')}):null;
+      const cur=nm?currentORM(nm):null;
+      if(f!=null&&cur&&f>cur.orm*ORM_FLOOR_MARGIN)
+        beat=`<br>📈 Beats your current 1RM (${Math.round(cur.orm*10)/10} kg) — new 1RM ≈ <strong>${Math.round(f*10)/10} kg</strong> (read as lifted to your limit) · updates when saved`;
+    }catch(e){}
+    if(beat)box.innerHTML=esc(hint)+beat;else box.textContent=hint;
+    return;
+  }
   const orm=ormFromSet({type:'strength',weight:val('weight'),reps:val('reps'),rir:rirRaw});
   if(orm==null){
     const r=parseFloat(_normalizeKgInput(rirRaw));
@@ -15126,7 +15174,7 @@ function currentORMCardHtml(){
     const c=map[n], orm=Math.round(c.orm*10)/10;
     let src, delta='';
     if(c.source==='session'){
-      src=`📊 ${fmtDate(c.date)} · ${c.weight} kg × ${c.reps} @ RIR ${c.rir}`;
+      src=`📊 ${fmtDate(c.date)} · ${c.weight} kg × ${c.reps} ${c.floor?'· no RIR, beat the suggestion':'@ RIR '+c.rir}`;
       const t=tested[n];
       if(t){
         const d=Math.round((c.orm-t.orm)*10)/10;
