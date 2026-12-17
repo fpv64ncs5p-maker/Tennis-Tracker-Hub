@@ -7257,7 +7257,7 @@ function onExWeightChange(){
 }
 
 // Live "new 1RM" preview under the RIR field. prefix = 'ex' (add modal) | 'edit-hist' (edit modal)
-const RIR_USEFUL_PCT=70;   // below this, reps in reserve can't be judged or converted
+const RIR_USEFUL_PCT=80;   // Jo's rule (2026-12-17): RIR only on heavy sets, 80% and up; below that leave it blank
 function renderRirPreview(prefix){
   const box=document.getElementById(prefix+'-rir-preview');
   if(!box)return;
@@ -7268,7 +7268,7 @@ function renderRirPreview(prefix){
   if(isNaN(_rpPct)||_rpPct<=0){try{_rpPct=currentPhaseIntensity()}catch(e){_rpPct=NaN}}
   const _rpLight=!isNaN(_rpPct)&&_rpPct>0&&_rpPct<RIR_USEFUL_PCT;
   const hint=_rpLight
-    ? `At ${Math.round(_rpPct)}% you'll have more than ${RIR_MAX} reps in reserve — leave this blank. Blank means no 1RM update, which is right for a light set. Fill it in on your heavy sets.`
+    ? `At ${Math.round(_rpPct)}% (below ${RIR_USEFUL_PCT}%) reps in reserve can't be judged reliably — leave this blank. Fill RIR in on your heavy sets, ${RIR_USEFUL_PCT}% and up. Lifting more than suggested still updates your 1RM.`
     : 'RIR = reps left in the tank (0 = failure). Fill it in to update your 1RM.';
   if(String(rirRaw).trim()===''){
     let beat='';
