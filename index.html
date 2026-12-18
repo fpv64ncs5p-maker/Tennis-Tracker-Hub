@@ -530,6 +530,9 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
         <div id="sync-status"></div>
       </div>
 
+      <!-- RESTRING ALERT (2026-12-18) -->
+      <div id="home-strings-alert"></div>
+
       <!-- TRAINING CYCLE (2026-10-18) -->
       <div class="home-section">
         <div class="home-section-title">Training Cycle</div>
@@ -1139,6 +1142,12 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
         <div class="hub-d">Log serve practice by side, 1st/2nd, type and target — and watch your accuracy grow. Kept separate from match stats.</div>
         <div class="hub-badge" id="hub-serve-badge" style="display:none"></div>
       </button>
+      <button class="hub-card" onclick="tennisGo('strings')">
+        <div class="hub-ico">🧵</div>
+        <div class="hub-t">Racket strings</div>
+        <div class="hub-d">Log restrings (strings, tensions, date) and get a Home alert when it is time to restring again.</div>
+        <div class="hub-badge" id="hub-strings-badge" style="display:none"></div>
+      </button>
     </div>
 
     <!-- ── MY TENNIS MATCHES ── -->
@@ -1249,6 +1258,16 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
         <button class="seg-btn" data-sv-mode="history" onclick="svMode('history')">History</button>
       </div>
       <div id="sv-body"></div>
+    </div>
+
+    <!-- ── RACKET STRINGS ── -->
+    <div id="tennis-strings-view" style="display:none">
+      <button class="back-link" onclick="tennisGo('hub')">← Tennis</button>
+      <div class="page-header">
+        <h1>🧵 Racket strings</h1>
+        <p>Restring log &amp; alert</p>
+      </div>
+      <div id="st-body"></div>
     </div>
 
     </div>
@@ -2340,7 +2359,7 @@ const DATA_KEYS=['gym_sessions','gym_templates','fb_sessions','fb_templates',
   'climb_sessions','climb_assessments','plan_data','rehab_data','macro_data',
   'gym_macro_data','gym_assessments','stretch_sessions','self_assessments',
   'gym_height','tennis_matches','tennis_overlay','tennis_merges','custom_gyms','fb_custom_ex',
-  'custom_exercises','training_cycle','planned_sessions','exercise_overrides','tennis_serve_sessions','climb_projects',
+  'custom_exercises','training_cycle','planned_sessions','exercise_overrides','tennis_serve_sessions','tennis_strings','climb_projects',
   'gym_reports','climb_ladder','music_sessions'];
 
 function exportAllData(){
@@ -15339,6 +15358,7 @@ function deleteStretchEntry(id){
 
 function renderHome(){
   try{renderHomeCycle();renderHomeWeekCheck();}catch(e){console.error('cycle',e);}
+  try{renderHomeStrings();}catch(e){console.error('strings',e);}
   renderHomeTodayFocus();
   renderHomeWeekCalendar();
   renderHomeMotivation();
@@ -17417,7 +17437,7 @@ function miniStat(label,value){
 let _tennisView='hub';
 function tennisGo(view){
   _tennisView=view;
-  const ids={hub:'tennis-hub',matches:'tennis-matches-view',score:'tennis-score-view',serve:'tennis-serve-view'};
+  const ids={hub:'tennis-hub',matches:'tennis-matches-view',score:'tennis-score-view',serve:'tennis-serve-view',strings:'tennis-strings-view'};
   Object.keys(ids).forEach(k=>{
     const el=document.getElementById(ids[k]);
     if(el) el.style.display = (k===view?'block':'none');
@@ -17425,6 +17445,7 @@ function tennisGo(view){
   if(view==='hub')     renderTennisHub();
   if(view==='matches') renderTennis();
   if(view==='serve')   renderServe();
+  if(view==='strings') renderStrings();
   if(view==='score')   { if(_tsScreen==='live'&&!_tsEngine) tsShow('home'); else tsShow(_tsScreen); }
   window.scrollTo(0,0);
 }
@@ -17446,6 +17467,7 @@ function renderTennisHub(){
     else if(n>0){ sb.style.display='inline-block'; sb.textContent=`${n} saved`; }
     else sb.style.display='none';
   }
+  try{_stHubBadge();}catch(e){}
   // "Serve training" badge — an unsaved session takes priority over the saved count
   const vb=document.getElementById('hub-serve-badge');
   if(vb){
@@ -17455,6 +17477,159 @@ function renderTennisHub(){
     else if(n>0){ vb.style.display='inline-block'; vb.textContent=`${n} session${n===1?'':'s'}`; }
     else vb.style.display='none';
   }
+}
+
+// ══════════════════════════════════════════════════
+//  RACKET STRINGS (2026-12-18)
+//  Restring log + "restring due" alert on Home. Synced key `tennis_strings`
+//  = {restrings:[...], limits:{weeks,hours,unit}}. Due = whichever limit
+//  (weeks since restring / Planner tennis hours since restring) is reached
+//  first; "soon" from 80%. Hours come from Planner tennis sessions (Jo logs
+//  tennis in the Planner); logged matches are shown as a count only.
+// ══════════════════════════════════════════════════
+const ST_KEY='tennis_strings';
+const ST_DEF={weeks:8,hours:30,unit:'kg'};
+let _stFormOpen=false,_stEditId=null;
+function stData(){
+  const d=DB.get(ST_KEY)||{};
+  return {restrings:Array.isArray(d.restrings)?d.restrings:[],limits:Object.assign({},ST_DEF,d.limits||{})};
+}
+function _stDaysSince(date){return Math.max(0,Math.floor((new Date(today()+'T12:00:00')-new Date(date+'T12:00:00'))/864e5));}
+function _stPlayed(date){
+  let mins=0,sess=0;const t=today();const pd=DB.planData();
+  Object.keys(pd).forEach(wk=>{(Array.isArray(pd[wk])?pd[wk]:[]).forEach(d=>{
+    if(!d||!d.date||d.date<date||d.date>t)return;
+    (d.sessions||[]).forEach(s=>{if(s&&s.trainingType==='tennis'){mins+=parseInt(s.duration)||0;sess++;}});
+  });});
+  let matches=0;
+  try{matches=_loggedTennisMatchesFull().filter(m=>{const x=(m.match_date||'').slice(0,10);return x>=date&&x<=t;}).length;}catch(e){}
+  return {hours:mins/60,sessions:sess,matches};
+}
+function stStatus(){
+  const d=stData(),L=d.limits,by={};
+  d.restrings.forEach(r=>{if(!r||!r.date)return;const k=(r.racket||'').trim()||'My racket';if(!by[k]||r.date>by[k].date)by[k]=r;});
+  const wl=Math.max(1,+L.weeks||ST_DEF.weeks),hl=Math.max(1,+L.hours||ST_DEF.hours);
+  const order={due:0,soon:1,ok:2};
+  return Object.keys(by).map(k=>{
+    const r=by[k],days=_stDaysSince(r.date),weeks=days/7,p=_stPlayed(r.date);
+    const pw=weeks/wl,ph=p.hours/hl,pct=Math.max(pw,ph);
+    return {racket:k,r,days,weeks,played:p,pct,pw,ph,wl,hl,state:pct>=1?'due':pct>=.8?'soon':'ok'};
+  }).sort((a,b)=>order[a.state]-order[b.state]||b.pct-a.pct);
+}
+function _stLine(s){return `${Math.round(s.weeks)} wk · ${s.played.hours.toFixed(1)} h played since ${fmtDate(s.r.date)}`;}
+function _stCol(st){return st==='due'?'var(--red)':st==='soon'?'var(--yellow)':'var(--green)';}
+
+// Home alert (only shown when a racket is due or nearly due)
+function renderHomeStrings(){
+  const el=document.getElementById('home-strings-alert');if(!el)return;
+  const list=stStatus().filter(s=>s.state!=='ok');
+  el.innerHTML=list.map(s=>`<div onclick="stOpenFromHome()" style="cursor:pointer;padding:10px 12px;background:${s.state==='due'?'rgba(220,38,38,.08)':'rgba(202,138,4,.08)'};border:1px solid ${_stCol(s.state)};border-radius:var(--radius-sm);font-size:13px;color:${_stCol(s.state)};font-weight:700;margin-bottom:12px">
+    🎾 ${esc(s.racket)}: ${s.state==='due'?'time to restring':'restring soon'}
+    <div style="font-weight:400;color:var(--muted);font-size:12px;margin-top:2px">${esc(_stLine(s))} · tap to open</div></div>`).join('');
+}
+function stOpenFromHome(){switchTab('tennis');tennisGo('strings');}
+
+// Hub badge
+function _stHubBadge(){
+  const b=document.getElementById('hub-strings-badge');if(!b)return;
+  const list=stStatus();
+  if(!list.length){b.style.display='none';return;}
+  const w=list[0];
+  b.style.display='inline-block';
+  b.textContent=w.state==='due'?'● RESTRING DUE':w.state==='soon'?'● RESTRING SOON':`${Math.round(w.pct*100)}% worn`;
+}
+
+// ── view ──
+function renderStrings(){
+  const body=document.getElementById('st-body');if(!body)return;
+  const d=stData(),L=d.limits,list=stStatus();
+  const rs=[...d.restrings].filter(r=>r&&r.date).sort((a,b)=>b.date.localeCompare(a.date));
+  let h='';
+  list.forEach(s=>{
+    const w=Math.min(100,Math.round(s.pct*100));
+    h+=`<div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><b>🎾 ${esc(s.racket)}</b>
+      <span style="font-weight:800;color:${_stCol(s.state)}">${s.state==='due'?'Restring now':s.state==='soon'?'Restring soon':'OK'}</span></div>
+      <div style="height:8px;background:var(--surface2);border-radius:4px;margin:8px 0"><div style="height:8px;width:${w}%;background:${_stCol(s.state)};border-radius:4px"></div></div>
+      <div style="font-size:12px;color:var(--muted)">${esc(_stLine(s))} · ${s.played.sessions} planned session${s.played.sessions===1?'':'s'} · ${s.played.matches} logged match${s.played.matches===1?'':'es'}</div>
+      <div style="font-size:12px;color:var(--muted);margin-top:2px">Limits: ${s.wl} weeks (${Math.round(s.pw*100)}% used) · ${s.hl} h (${Math.round(s.ph*100)}% used) — whichever comes first</div>
+      <div style="font-size:13px;margin-top:6px">${esc(_stSetup(s.r,L.unit))}</div></div>`;
+  });
+  if(!list.length)h+=`<div class="card" style="color:var(--muted);font-size:13px">No restring logged yet. Add your last one to start the countdown.</div>`;
+  h+=_stFormOpen?_stFormHtml(d):`<button class="btn" style="width:100%;justify-content:center;background:var(--tennis);color:#fff;margin-bottom:10px" onclick="stOpenForm()">＋ Log a restring</button>`;
+  h+=`<div class="card"><div class="sv-lbl">Alert limits</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+      <div class="form-group" style="margin:0"><label>Weeks</label><input id="st-lim-w" inputmode="numeric" value="${esc(L.weeks)}"></div>
+      <div class="form-group" style="margin:0"><label>Hours played</label><input id="st-lim-h" inputmode="numeric" value="${esc(L.hours)}"></div>
+      <div class="form-group" style="margin:0"><label>Tension unit</label><select id="st-lim-u"><option value="kg"${L.unit==='kg'?' selected':''}>kg</option><option value="lb"${L.unit==='lb'?' selected':''}>lb</option></select></div>
+    </div>
+    <button class="btn" style="margin-top:8px;background:var(--surface2);color:var(--text)" onclick="stSaveLimits()">Save limits</button>
+    <div style="font-size:11px;color:var(--muted);margin-top:6px">Alert shows on Home from 80% of either limit. Hours = tennis time logged in the Planner.</div></div>`;
+  if(rs.length){
+    h+=`<div class="card"><div class="sv-lbl">History</div>`+rs.map(r=>`<div class="sv-row" style="align-items:flex-start"><div style="flex:1;min-width:0">
+      <div><b>${esc(fmtDate(r.date))}</b> · ${esc(r.racket||'My racket')}</div>
+      <div style="color:var(--muted)">${esc(_stSetup(r,L.unit))}</div>
+      ${(r.cost||r.stringer)?`<div style="color:var(--muted);font-size:12px">${r.cost?'€'+esc(r.cost):''}${r.cost&&r.stringer?' · ':''}${esc(r.stringer||'')}</div>`:''}
+      ${r.notes?`<div style="color:var(--muted);font-size:12px">${esc(r.notes)}</div>`:''}</div>
+      <button class="btn-icon" onclick="stOpenForm('${esc(r.id)}')">✏️</button>
+      <button class="btn-icon" style="color:var(--red)" onclick="stDelete('${esc(r.id)}')">🗑</button></div>`).join('')+`</div>`;
+  }
+  body.innerHTML=h;
+}
+function _stSetup(r,unit){
+  const t=v=>v?`${esc(v)} ${unit}`:'';
+  const main=[r.main,t(r.mainT)].filter(Boolean).join(' @ ');
+  if(r.cross&&(r.cross!==r.main||r.crossT!==r.mainT)){
+    const cr=[r.cross,t(r.crossT)].filter(Boolean).join(' @ ');
+    return `Mains: ${main||'—'} · Crosses: ${cr||'—'}`;
+  }
+  return main||'Strings not filled in';
+}
+function _stFormHtml(d){
+  const e=_stEditId?d.restrings.find(r=>String(r.id)===String(_stEditId)):null;
+  const last=[...d.restrings].filter(r=>r&&r.date).sort((a,b)=>b.date.localeCompare(a.date))[0]||{};
+  const v=e||{date:today(),racket:last.racket||'',main:last.main||'',mainT:last.mainT||'',cross:last.cross||'',crossT:last.crossT||'',cost:'',stringer:last.stringer||'',notes:''};
+  const rackets=[...new Set(d.restrings.map(r=>(r.racket||'').trim()).filter(Boolean))];
+  const u=d.limits.unit;
+  return `<div class="card"><div class="sv-lbl">${e?'Edit restring':'Log a restring'}</div>
+    <div class="form-group"><label>Date restrung</label><input type="date" id="st-date" value="${esc(v.date)}"></div>
+    <div class="form-group"><label>Racket</label><input id="st-racket" list="st-rackets" placeholder="e.g. Babolat Pure Drive" value="${esc(v.racket)}"><datalist id="st-rackets">${rackets.map(r=>`<option value="${esc(r)}">`).join('')}</datalist></div>
+    <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px">
+      <div class="form-group"><label>Main strings</label><input id="st-main" placeholder="e.g. Luxilon ALU Power" value="${esc(v.main)}"></div>
+      <div class="form-group"><label>Tension (${u})</label><input id="st-mainT" inputmode="decimal" value="${esc(v.mainT)}"></div>
+      <div class="form-group"><label>Cross strings <span style="font-weight:400;color:var(--muted)">(blank = same)</span></label><input id="st-cross" value="${esc(v.cross)}"></div>
+      <div class="form-group"><label>Tension (${u})</label><input id="st-crossT" inputmode="decimal" value="${esc(v.crossT)}"></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 2fr;gap:8px">
+      <div class="form-group"><label>Cost (€)</label><input id="st-cost" inputmode="decimal" value="${esc(v.cost)}"></div>
+      <div class="form-group"><label>Stringer / shop</label><input id="st-stringer" value="${esc(v.stringer)}"></div>
+    </div>
+    <div class="form-group"><label>Notes</label><input id="st-notes" placeholder="e.g. felt dead after 3 weeks" value="${esc(v.notes)}"></div>
+    <div style="display:flex;gap:8px"><button class="btn" style="background:var(--tennis);color:#fff" onclick="stSaveForm()">Save</button>
+    <button class="btn" style="background:var(--surface2);color:var(--text)" onclick="stCloseForm()">Cancel</button></div></div>`;
+}
+function stOpenForm(id){_stFormOpen=true;_stEditId=id||null;renderStrings();window.scrollTo(0,0);}
+function stCloseForm(){_stFormOpen=false;_stEditId=null;renderStrings();}
+function stSaveForm(){
+  const g=id=>(document.getElementById(id)||{}).value||'';
+  const date=g('st-date');
+  if(!date){toast('Pick the date');return;}
+  const rec={id:_stEditId||String(Date.now()),date,racket:g('st-racket').trim(),main:g('st-main').trim(),mainT:g('st-mainT').trim(),
+    cross:g('st-cross').trim(),crossT:g('st-crossT').trim(),cost:g('st-cost').trim(),stringer:g('st-stringer').trim(),notes:g('st-notes').trim()};
+  const d=stData(),i=d.restrings.findIndex(r=>String(r.id)===String(rec.id));
+  if(i>=0)d.restrings[i]=rec;else d.restrings.push(rec);
+  DB.set(ST_KEY,d);_stFormOpen=false;_stEditId=null;renderStrings();toast('Restring saved');
+}
+function stDelete(id){
+  if(!confirm('Delete this restring?'))return;
+  const d=stData(),i=d.restrings.findIndex(r=>String(r.id)===String(id));if(i<0)return;
+  const removed=d.restrings.splice(i,1)[0];DB.set(ST_KEY,d);renderStrings();
+  pushUndo('Restring deleted',()=>{const x=stData();x.restrings.push(removed);DB.set(ST_KEY,x);renderStrings();});
+}
+function stSaveLimits(){
+  const d=stData(),w=parseInt(document.getElementById('st-lim-w').value),h=parseFloat(document.getElementById('st-lim-h').value);
+  if(!(w>0)||!(h>0)){toast('Enter weeks and hours above 0');return;}
+  d.limits={weeks:w,hours:h,unit:document.getElementById('st-lim-u').value};
+  DB.set(ST_KEY,d);renderStrings();toast('Limits saved');
 }
 
 // ══════════════════════════════════════════════════
