@@ -1124,6 +1124,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
         <h1>🎾 Tennis</h1>
         <p id="tennis-hub-sub">Matches, scoring &amp; serve training</p>
       </div>
+      <div id="hub-racket-row"></div>
       <button class="hub-card" onclick="tennisGo('matches')">
         <div class="hub-ico">📋</div>
         <div class="hub-t">My tennis matches</div>
@@ -11365,6 +11366,7 @@ function buildSessionSlotHTML(weekKey,dayIdx,si,s,label,removeFn){
       </button>`;
     }).join('')}
   </div>`:'';
+  const racketHtml=(()=>{try{return _stPlanRacketHtml(weekKey,dayIdx,si,s);}catch(e){return '';}})();
   const placeholder=s.trainingType==='tennis'?'Score, opponent, surface…':
     s.trainingType==='golf'?'Course, score, handicap…':
     s.trainingType==='rest'?'How do you feel?':'How it went…';
@@ -11375,6 +11377,7 @@ function buildSessionSlotHTML(weekKey,dayIdx,si,s,label,removeFn){
     </div>
     <div class="type-selector">${typeBtns}</div>
     ${subBtns}
+    ${racketHtml}
     <div class="form-row cols2" style="margin-bottom:10px">
       <div>
         <label>Duration (min)</label>
@@ -12211,7 +12214,8 @@ function setPlanType(weekKey,i,si,type){
   if(!data[weekKey])return;
   const s=data[weekKey][i].sessions[si];
   if(s.trainingType===type){s.trainingType='';s.trainingSubtype='';}
-  else{s.trainingType=type;s.trainingSubtype='';}
+  else{s.trainingType=type;s.trainingSubtype='';
+    if(type==='tennis'&&!s.racket){try{s.racket=stActiveRacket();}catch(e){}}}
   DB.savePlan(data);
   renderPlanner();
   requestAnimationFrame(()=>{
@@ -12289,7 +12293,9 @@ function savePlanField(weekKey,i,field,val){
 function savePlanSessionField(weekKey,i,si,field,val){
   const data=DB.planData();
   if(!data[weekKey])return;
-  data[weekKey][i].sessions[si][field]=val;
+  const _ps=data[weekKey][i].sessions[si];
+  _ps[field]=val;
+  if(field==='duration'&&_ps.trainingType==='tennis'&&!_ps.racket){try{_ps.racket=stActiveRacket();}catch(e){}}
   DB.savePlan(data);
 }
 
@@ -17467,7 +17473,7 @@ function renderTennisHub(){
     else if(n>0){ sb.style.display='inline-block'; sb.textContent=`${n} saved`; }
     else sb.style.display='none';
   }
-  try{_stHubBadge();}catch(e){}
+  try{_stHubBadge();_stHubRow();}catch(e){}
   // "Serve training" badge — an unsaved session takes priority over the saved count
   const vb=document.getElementById('hub-serve-badge');
   if(vb){
@@ -17492,14 +17498,54 @@ const ST_DEF={weeks:8,hours:30,unit:'kg'};
 let _stFormOpen=false,_stEditId=null;
 function stData(){
   const d=DB.get(ST_KEY)||{};
-  return {restrings:Array.isArray(d.restrings)?d.restrings:[],limits:Object.assign({},ST_DEF,d.limits||{})};
+  return {restrings:Array.isArray(d.restrings)?d.restrings:[],limits:Object.assign({},ST_DEF,d.limits||{}),
+    rackets:Array.isArray(d.rackets)?d.rackets:[],active:d.active||''};
+}
+// Racket names = registered ones + any named on a restring. Default ("in use") = chosen one, else the first.
+function stRackets(){
+  const d=stData(),out=[];
+  [...d.rackets,...d.restrings.map(r=>r&&r.racket)].forEach(n=>{n=(n||'').trim();if(n&&!out.includes(n))out.push(n);});
+  return out;
+}
+function stActiveRacket(){const n=stRackets(),a=stData().active;return n.includes(a)?a:(n[0]||'');}
+function _stChips(cur,handler){
+  return stRackets().map((n,i)=>`<button type="button" class="type-btn${n===cur?' active':''}" style="${n===cur?'background:var(--tennis-dim);border-color:var(--tennis);color:var(--tennis)':''}" onclick="${handler}(${i})">${esc(n)}</button>`).join('');
+}
+function stSetActive(i){const n=stRackets()[i];if(!n)return;const d=stData();d.active=n;DB.set(ST_KEY,d);
+  try{renderStrings();}catch(e){}try{_stHubRow();}catch(e){}toast('Racket in use: '+n);}
+function stAddRacket(){
+  const el=document.getElementById('st-newracket'),n=((el&&el.value)||'').trim();if(!n){toast('Type the racket name');return;}
+  const d=stData();if(!stRackets().includes(n))d.rackets.push(n);d.active=n;DB.set(ST_KEY,d);renderStrings();toast('Racket added');
+}
+function _stHubRow(){
+  const el=document.getElementById('hub-racket-row');if(!el)return;
+  const n=stRackets();
+  el.innerHTML=n.length>=2?`<div class="card" style="padding:10px 12px"><div class="sv-lbl">Racket in use</div><div style="display:flex;gap:6px;flex-wrap:wrap">${_stChips(stActiveRacket(),'stSetActive')}</div></div>`:'';
+}
+// Planner: pick the racket for one tennis session (tap the chosen one again to clear it)
+function setPlanRacket(weekKey,i,si,idx){
+  const name=stRackets()[idx];if(!name)return;
+  const data=DB.planData();if(!data[weekKey])return;
+  const sess=data[weekKey][i].sessions[si];
+  sess.racket=sess.racket===name?'':name;
+  DB.savePlan(data);renderPlanner();
+  requestAnimationFrame(()=>{const b=document.getElementById('day-body-'+i);if(b)b.classList.add('open');});
+}
+function _stPlanRacketHtml(weekKey,dayIdx,si,s){
+  if(s.trainingType!=='tennis'||stRackets().length<2)return '';
+  const cur=(s.racket||'').trim();
+  return `<div class="form-group" style="margin-bottom:10px"><label>Racket</label><div style="display:flex;gap:6px;flex-wrap:wrap">${
+    stRackets().map((n,i)=>`<button type="button" class="subtype-btn" style="${n===cur?'background:var(--tennis-dim);border-color:var(--tennis);color:var(--tennis)':''}" onclick="setPlanRacket('${weekKey}',${dayIdx},${si},${i})">${esc(n)}</button>`).join('')}</div>
+    ${cur?'':'<div style="font-size:10px;color:var(--muted);margin-top:3px">None chosen — counts toward both rackets</div>'}</div>`;
 }
 function _stDaysSince(date){return Math.max(0,Math.floor((new Date(today()+'T12:00:00')-new Date(date+'T12:00:00'))/864e5));}
-function _stPlayed(date){
+function _stPlayed(date,racket){
   let mins=0,sess=0;const t=today();const pd=DB.planData();
   Object.keys(pd).forEach(wk=>{(Array.isArray(pd[wk])?pd[wk]:[]).forEach(d=>{
     if(!d||!d.date||d.date<date||d.date>t)return;
-    (d.sessions||[]).forEach(s=>{if(s&&s.trainingType==='tennis'){mins+=parseInt(s.duration)||0;sess++;}});
+    (d.sessions||[]).forEach(s=>{if(s&&s.trainingType==='tennis'){
+      const sr=(s.racket||'').trim();if(sr&&racket&&sr!==racket)return; // other racket; untagged counts for both
+      mins+=parseInt(s.duration)||0;sess++;}});
   });});
   let matches=0;
   try{matches=_loggedTennisMatchesFull().filter(m=>{const x=(m.match_date||'').slice(0,10);return x>=date&&x<=t;}).length;}catch(e){}
@@ -17511,7 +17557,7 @@ function stStatus(){
   const wl=Math.max(1,+L.weeks||ST_DEF.weeks),hl=Math.max(1,+L.hours||ST_DEF.hours);
   const order={due:0,soon:1,ok:2};
   return Object.keys(by).map(k=>{
-    const r=by[k],days=_stDaysSince(r.date),weeks=days/7,p=_stPlayed(r.date);
+    const r=by[k],days=_stDaysSince(r.date),weeks=days/7,p=_stPlayed(r.date,k);
     const pw=weeks/wl,ph=p.hours/hl,pct=Math.max(pw,ph);
     return {racket:k,r,days,weeks,played:p,pct,pw,ph,wl,hl,state:pct>=1?'due':pct>=.8?'soon':'ok'};
   }).sort((a,b)=>order[a.state]-order[b.state]||b.pct-a.pct);
@@ -17555,6 +17601,10 @@ function renderStrings(){
       <div style="font-size:13px;margin-top:6px">${esc(_stSetup(s.r,L.unit))}</div></div>`;
   });
   if(!list.length)h+=`<div class="card" style="color:var(--muted);font-size:13px">No restring logged yet. Add your last one to start the countdown.</div>`;
+  h+=`<div class="card"><div class="sv-lbl">Racket in use</div>
+    ${stRackets().length?`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${_stChips(stActiveRacket(),'stSetActive')}</div>`:''}
+    <div style="display:flex;gap:8px"><input id="st-newracket" placeholder="Add a racket (name)" style="flex:1" onkeydown="if(event.key==='Enter')stAddRacket()"><button class="btn" style="background:var(--surface2);color:var(--text)" onclick="stAddRacket()">＋ Add</button></div>
+    <div style="font-size:11px;color:var(--muted);margin-top:6px">New tennis sessions in the Planner get the racket in use; you can change it per session. Sessions with no racket count toward both.</div></div>`;
   h+=_stFormOpen?_stFormHtml(d):`<button class="btn" style="width:100%;justify-content:center;background:var(--tennis);color:#fff;margin-bottom:10px" onclick="stOpenForm()">＋ Log a restring</button>`;
   h+=`<div class="card"><div class="sv-lbl">Alert limits</div>
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
@@ -17587,7 +17637,7 @@ function _stSetup(r,unit){
 function _stFormHtml(d){
   const e=_stEditId?d.restrings.find(r=>String(r.id)===String(_stEditId)):null;
   const last=[...d.restrings].filter(r=>r&&r.date).sort((a,b)=>b.date.localeCompare(a.date))[0]||{};
-  const v=e||{date:today(),racket:last.racket||'',main:last.main||'',mainT:last.mainT||'',cross:last.cross||'',crossT:last.crossT||'',cost:'',stringer:last.stringer||'',notes:''};
+  const v=e||{date:today(),racket:stActiveRacket()||last.racket||'',main:last.main||'',mainT:last.mainT||'',cross:last.cross||'',crossT:last.crossT||'',cost:'',stringer:last.stringer||'',notes:''};
   const rackets=[...new Set(d.restrings.map(r=>(r.racket||'').trim()).filter(Boolean))];
   const u=d.limits.unit;
   return `<div class="card"><div class="sv-lbl">${e?'Edit restring':'Log a restring'}</div>

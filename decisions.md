@@ -376,3 +376,16 @@ Training Hub loads zero external resources. If the Tennis tab needs Supabase JS 
 - Not yet counted in Planner/Home tennis totals.
 - (same day) **Practice plans:** focus (🛡️ 2nd-serve reliability · 🎯 1st-serve targets · 🎾 Match mix) × size (Light 40 · Medium 70 · Heavy 100, from Jo's match data: best-of-3 ≈ 85–125 serves). Load a plan → tap/auto-advance blocks, chips + balls fill in, type only "in". App suggests a size (match today/tomorrow, recent Heavy, 2 Heavy/week, long break → Light); Jo still chooses.
 - (same day) **Edit a logged block:** ✏️ on each block fixes hit/in or side/serve/type/target in place (Undo). Stays ticked in the plan unless the combo no longer matches.
+
+### 2026-12-18 — Racket strings (Tennis hub)
+- New fourth Tennis hub card **🧵 Racket strings**: restring log + "restring due" banner at the top of Home (tap opens the view).
+- Jo's choices: layout 1C (current-setup card per racket + hours/matches since restring) · rule 2C (whichever limit comes first, adjustable) · log 3C (date, racket, main/cross strings + tensions, cost, stringer, notes).
+- Limits default **8 weeks / 30 h** (my starting guess, editable in the view); alert shows from 80%, red at 100%. Tension unit kg or lb (default kg).
+- Hours = **Planner** tennis minutes since the restring date (Jo logs tennis in the Planner); logged matches shown as a count only, not as hours. Status is per racket (latest restring each).
+- Stored in synced key `tennis_strings` = `{restrings:[…], limits:{weeks,hours,unit}}` (added to `DATA_KEYS`). Separate from match stats.
+- Code: `RACKET STRINGS` block just above `SERVE TRAINING` in `apps/training-hub/index.html` (root `index.html` is the copy GitHub Pages serves). Pushed 2026-12-18.
+
+### 2026-12-18 — Racket in use (two rackets)
+- Jo's choices: **1C** a "Racket in use" switch (Tennis hub + Strings view) sets the default, and each Planner tennis session can override it · **2A** the choice only affects the hours counted toward each racket's restring alert · **3B** sessions with no racket chosen count toward BOTH rackets.
+- Planner tennis sessions get a `racket` field. A new tennis session is stamped with the racket in use when its type is set to Tennis or its duration is first entered; older sessions stay untagged (count for both). Tap the chosen racket again in the Planner to clear it.
+- Racket names = those registered in the Strings view + those named on a restring. The Planner chooser and hub switch only show with 2+ rackets. Stored in `tennis_strings` (`rackets`, `active`).
