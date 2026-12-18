@@ -389,3 +389,8 @@ Training Hub loads zero external resources. If the Tennis tab needs Supabase JS 
 - Jo's choices: **1C** a "Racket in use" switch (Tennis hub + Strings view) sets the default, and each Planner tennis session can override it · **2A** the choice only affects the hours counted toward each racket's restring alert · **3B** sessions with no racket chosen count toward BOTH rackets.
 - Planner tennis sessions get a `racket` field. A new tennis session is stamped with the racket in use when its type is set to Tennis or its duration is first entered; older sessions stay untagged (count for both). Tap the chosen racket again in the Planner to clear it.
 - Racket names = those registered in the Strings view + those named on a restring. The Planner chooser and hub switch only show with 2+ rackets. Stored in `tennis_strings` (`rackets`, `active`).
+
+### 2026-12-18 — Forearms count on grip-limited pulls (Gym muscle sets)
+- Jo grips pulldowns / pull-ups / rows with the fingers only (open hand), so the weekly muscle-sets chart under-counted forearms (lat pulldown was tagged lats + biceps only).
+- Jo chose **B**: `exMuscles()` now adds **Forearms as "also works"** (partial set) to pulldowns, lat pull-downs, all pull-up / chin-up variants (incl. scapular), rows and Sling pulls. Rule = `FOREARMS_ALSO_RE`; it applies on top of built-in, guessed and Jo's own tags, and is skipped when forearms are already tagged. The original lookup is `_exMusclesBase()`.
+- Computed at view time, so past sessions update too. Fingerboard hangs stay counted separately ("Fingers" row), not in the forearm total.

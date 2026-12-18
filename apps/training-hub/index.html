@@ -5611,7 +5611,17 @@ function _mbAlso(name,ms,m2){
   if(MIDBACK_MAIN_RE.test(name||''))return m2;
   return MIDBACK_ALSO_RE.test(name||'')?[...m2,'midback']:m2;
 }
+// Grip-limited pulls (2026-12-18, Jo chose B): Jo grips pulldowns / pull-ups / rows with fingers only
+// (open hand), so the forearms work on every set. Added as "also works" (partial set) on every source —
+// built-in, guessed, or her own tags — unless forearms are already tagged.
+const FOREARMS_ALSO_RE=/pull[- ]?ups?|chin[- ]?up|pull\s*down|pull-down|\brows?\b|\blat\s*pull|sling.*\bpull\b/i;
 function exMuscles(name,cat){
+  const r=_exMusclesBase(name,cat);
+  if(FOREARMS_ALSO_RE.test(name||'')&&!(r.ms||[]).includes('forearms')&&!(r.ms2||[]).includes('forearms'))
+    return Object.assign({},r,{ms2:[...(r.ms2||[]),'forearms']});
+  return r;
+}
+function _exMusclesBase(name,cat){
   const lib=EXERCISES.find(x=>x.name===name);
   const ms2=(lib&&Array.isArray(lib.muscles2))?lib.muscles2:[];
   if(lib&&((Array.isArray(lib.muscles)&&lib.muscles.length)||ms2.length)){
