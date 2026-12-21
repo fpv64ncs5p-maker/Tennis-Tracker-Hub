@@ -850,6 +850,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
         <button class="seg-btn" style="flex-shrink:0" onclick="climbMode('macro')">Macro</button>
         <button class="seg-btn" style="flex-shrink:0" onclick="climbMode('selfassess')">📋 Self-Assess</button>
         <button class="seg-btn" style="flex-shrink:0" onclick="climbMode('finger')">🏋️ Climbing Gym</button>
+        <button class="seg-btn" style="flex-shrink:0" onclick="climbMode('report')">📊 Report</button>
       </div>
 
       <!-- CLIMB LOG MODE -->
@@ -918,6 +919,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
           </div>
         </div>
 
+        <div id="climb-report-banner"></div>
         <div id="climb-planned-banner"></div>
         <div id="climb-projects"></div>
         <div id="climb-templates-section"></div>
@@ -995,6 +997,9 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
         <div id="macro-peak-card"></div>
         <div id="macro-phases-list"></div>
       </div>
+
+      <!-- CLIMBING REPORT (2026-12-21) -->
+      <div id="climb-report" style="display:none"></div>
 
       <!-- SELF-ASSESSMENT MODE -->
       <div id="climb-selfassess" style="display:none">
@@ -2321,6 +2326,7 @@ const DB = {
   saveGymMacro(d){this.set('gym_macro_data',d)},
   gymAssessments(){return this.get('gym_assessments')||[]},
   gymReports(){return this.get('gym_reports')||[]},
+  climbReports(){return this.get('climb_reports')||[]},
   saveGymAssessment(a){const arr=this.gymAssessments();arr.unshift(a);this.set('gym_assessments',arr)},
   deleteGymAssessment(id){const arr=this.gymAssessments().filter(a=>String(a.id)!==String(id));this.set('gym_assessments',arr)},
   ormCache(){return this.get('gym_orm_cache')||{}},
@@ -2361,7 +2367,7 @@ const DATA_KEYS=['gym_sessions','gym_templates','fb_sessions','fb_templates',
   'gym_macro_data','gym_assessments','stretch_sessions','self_assessments',
   'gym_height','tennis_matches','tennis_overlay','tennis_merges','custom_gyms','fb_custom_ex',
   'custom_exercises','training_cycle','planned_sessions','exercise_overrides','tennis_serve_sessions','tennis_strings','climb_projects',
-  'gym_reports','climb_ladder','music_sessions'];
+  'gym_reports','climb_ladder','music_sessions','climb_reports'];
 
 function exportAllData(){
   const data={};
@@ -6866,6 +6872,567 @@ function _fbReportCardHtml(fb){
     '<div class="text-xxs-muted" style="margin-top:8px;line-height:1.5">Day Max load (kg added, negative = assisted). Hangs show per-hand %BM, lifts show combined grip as %BW. Change is first→latest in the period. Fingerboard only — climbing isn\'t counted.</div>'+
   '</div>';
 }
+// ══════════════════════════════════════════════════
+//  CLIMBING REPORT (2026-12-21, Jo chose B = goal-driven, rule-based, offline)
+// ══════════════════════════════════════════════════
+// A period report built around the GOAL (the pyramid target set in Climbing →
+// Pyramid), not just counts. Everything is DERIVED from climb_sessions,
+// climb_projects, climb_ladder, climb_assessments, fb_sessions and the Planner
+// (for load) — only a small headline snapshot is stored in `climb_reports`, so
+// the next report can show ▲▼ against it. No AI, no network: every headline is
+// a fixed rule over her own numbers.
+//
+// Weekly session target FOLLOWS THE SEASON (Jo's choice). The numbers below are
+// a starting point, not coach-prescribed — edit CLIMB_WEEK_TARGET to change them.
+const CLIMB_WEEK_TARGET={deload:1,prep:2,base:2,build:3,taper:2,peak:3,none:2};
+const CLIMB_ASSESS_STALE_WEEKS=12;     // "assessed n weeks ago" flag
+const CLIMB_PROJECT_STUCK_TRIES=10;    // tries before a project is called out
+const CLIMB_CHANGE_PCT=5;              // assessment change worth mentioning
+
+function _crGradeIdx(g){return CLIMB_GRADES.indexOf(g);}
+function _crWeekTarget(mon){
+  let k='none';
+  try{
+    const c=cycleWeekFor(mon);
+    if(c)k=(c.seg&&c.seg.type==='deload')?'deload':((c.week&&c.week.climbPhase)||'none');
+  }catch(e){}
+  const t=CLIMB_WEEK_TARGET[k];
+  return {key:k,target:t!=null?t:CLIMB_WEEK_TARGET.none};
+}
+// {sport:{grade:n}, boulder:{grade:n}} — clean sends only (OS / Flash / RP).
+function _crSendsOf(sessions){
+  const out={sport:{},boulder:{}};
+  sessions.forEach(function(s){
+    getSessionRoutes(s).forEach(function(r){
+      const d=_discOf(r);
+      if(!d||!r.grade)return;
+      if(r.result==='OS'||r.result==='Flash'||r.result==='RP')out[d][r.grade]=(out[d][r.grade]||0)+1;
+    });
+  });
+  return out;
+}
+function _crHardest(sends){
+  let best=-1,g=null;
+  Object.keys(sends||{}).forEach(function(k){const i=_crGradeIdx(k);if(i>best){best=i;g=k;}});
+  return g;
+}
+function _crLadder(target,sendsAll,sendsBefore){
+  const tiers=ladderTiers(target);
+  const rows=tiers.map(function(t){
+    const have=t.grades.reduce(function(a,g){return a+(sendsAll[g]||0);},0);
+    const bef=t.grades.reduce(function(a,g){return a+(sendsBefore[g]||0);},0);
+    return {grades:t.grades,need:t.need,have:Math.min(have,t.need),raw:have,before:Math.min(bef,t.need),done:have>=t.need};
+  });
+  let next=null;
+  for(let i=rows.length-1;i>=0;i--){if(!rows[i].done){next=rows[i];break;}}
+  const gained=rows.reduce(function(a,r){return a+(r.have-r.before);},0);
+  return {target:target,rows:rows,next:next,complete:!next&&rows.length>0,gained:gained};
+}
+// Climbing load for one Monday-week, from the Planner (same source as everywhere
+// else in the app). A session with no RPE or no minutes adds nothing and is
+// counted as unrated — never guessed.
+function _crClimbLoad(mon){
+  let au=0,total=0,n=0,unrated=0;
+  for(let i=0;i<7;i++){
+    let list=[];
+    try{list=_loadSessionsFor(addDays(mon,i));}catch(e){}
+    list.forEach(function(s){
+      const r=parseFloat(s.rpe),m=parseInt(s.duration);
+      const isC=(s.trainingType==='climb'||s.trainingType==='fb');
+      const ok=(r>0&&m>0);
+      if(ok){total+=r*m;if(isC)au+=r*m;}
+      if(isC){n++;if(!ok)unrated++;}
+    });
+  }
+  return {au:Math.round(au),total:Math.round(total),planned:n,unrated:unrated};
+}
+function _crAssessItems(a){
+  if(!a)return [];
+  const bm=a.bodyMass;
+  const items=[];
+  const fs=_assessPctBM(bm,a.fsLoad);
+  if(fs!=null)items.push({key:'fs',label:'Finger strength (2-arm max hang)',n:fs,txt:fs+'% BM',pri:a.fsPriority||''});
+  const peT=parseFloat(a.peTime);
+  if(!isNaN(peT))items.push({key:'pe',label:'Power endurance (60%)',n:peT,txt:peT+' s @ '+(_signed(a.peLoad)||'?')+' kg',pri:a.pePriority||'',load:String(a.peLoad||'')});
+  const pu=_assessPctBM(bm,a.puLoad);
+  if(pu!=null)items.push({key:'pu',label:'Pulling strength (2-rep max pull-up)',n:pu,txt:pu+'% BM',pri:a.puPriority||''});
+  const hf=_assessPctHeight(a.height,a.hfCm);
+  if(hf!=null)items.push({key:'hf',label:'Hip flexibility',n:hf,txt:hf+'% of height',pri:a.hfPriority||''});
+  return items;
+}
+
+function buildClimbReport(from,to){
+  const allS=DB.climbSessions().filter(function(s){return s&&typeof s==='object'&&s.date&&(s.blocks==null||Array.isArray(s.blocks));})
+    .slice().sort(function(a,b){return a.date.localeCompare(b.date);});
+  const sess=allS.filter(function(s){return s.date>=from&&s.date<=to;});
+  const before=allS.filter(function(s){return s.date<from;});
+  const upto=allS.filter(function(s){return s.date<=to;});
+  const fbS=DB.fbSessions().filter(function(s){return s&&s.date&&s.date>=from&&s.date<=to;});
+  const mons=_reportWeeks(from,to);
+  const R={from:from,to:to,weeks:mons.length,generated:today()};
+
+  // ── the period ───────────────────────────────────────
+  let mins=0,prev=null;const gaps=[];
+  sess.forEach(function(s){
+    mins+=parseFloat(s.duration)||0;
+    if(prev)gaps.push(_daysBetween(prev,s.date));
+    prev=s.date;
+  });
+  const weekRows=mons.map(function(mon){
+    const end=addDays(mon,6);
+    const n=sess.filter(function(s){return s.date>=mon&&s.date<=end;}).length;
+    const t=_crWeekTarget(mon);
+    let ld={au:0,total:0,planned:0,unrated:0};
+    try{ld=_crClimbLoad(mon);}catch(e){}
+    return {mon:mon,n:n,key:t.key,target:t.target,complete:end<=to,au:ld.au,total:ld.total,unrated:ld.unrated};
+  });
+  const done=weekRows.filter(function(w){return w.complete;});
+  const targetSum=done.reduce(function(a,w){return a+w.target;},0);
+  const sessDone=done.reduce(function(a,w){return a+w.n;},0);
+  R.overview={sessions:sess.length,hours:Math.round(mins/6)/10,
+    perWeek:R.weeks?Math.round(sess.length/R.weeks*10)/10:0,
+    longestGap:gaps.length?Math.max.apply(null,gaps):0,
+    completeWeeks:done.length,targetSum:targetSum,sessInComplete:sessDone,
+    weeksOnTarget:done.filter(function(w){return w.n>=w.target;}).length,
+    weeksTrained:weekRows.filter(function(w){return w.n>0;}).length};
+  R.weekRows=weekRows;
+
+  // ── volume + mix ─────────────────────────────────────
+  const mix={sport:0,boulder:0,other:0,boardMoves:0,arcMins:0,fb:fbS.length};
+  const angles={};
+  let routes=0,meters=0,moves=0;
+  sess.forEach(function(s){
+    getSessionRoutes(s).forEach(function(r){
+      routes++;
+      const dn=r.climbedDown?2:1;
+      meters+=(r.wallH||0)*dn;
+      moves+=(r.movements||0)*dn;
+      const d=_discOf(r);
+      if(d==='sport')mix.sport++;else if(d==='boulder')mix.boulder++;else mix.other++;
+      if(r.angle)angles[r.angle]=(angles[r.angle]||0)+1;
+    });
+    mix.boardMoves+=_climbBoardMoves(s);
+    mix.arcMins+=_climbArcMins(s);
+  });
+  R.volume={routes:routes,meters:Math.round(meters),moves:moves,mix:mix,angles:angles};
+
+  // ── goal: pyramid ladder + hardest sends ─────────────
+  const tg=_ladderTargets();
+  const sU=_crSendsOf(upto),sB=_crSendsOf(before),sP=_crSendsOf(sess);
+  R.ladder={sport:_crLadder(tg.sport,sU.sport,sB.sport),boulder:_crLadder(tg.boulder,sU.boulder,sB.boulder)};
+  R.hardest={
+    sport:{now:_crHardest(sP.sport),before:_crHardest(sB.sport)},
+    boulder:{now:_crHardest(sP.boulder),before:_crHardest(sB.boulder)}};
+  R.sends={sport:sP.sport,boulder:sP.boulder};
+
+  // ── projects (all-time tries up to `to`; period share separated) ──
+  const cum={};
+  upto.forEach(function(s){
+    _sessionEntries(s).forEach(function(e){
+      if(!e||!e.projectId||!_isTryResult(e.result))return;
+      const t=e.tries>0?e.tries:1;
+      const st=cum[e.projectId]||(cum[e.projectId]={tries:0,periodTries:0,sent:null,sessions:{},last:''});
+      st.tries+=t;st.sessions[s.id||s.date]=1;st.last=s.date;
+      const inP=s.date>=from;
+      if(inP)st.periodTries+=t;
+      if(e.result==='RP'&&!st.sent)st.sent={tryNo:st.tries,date:s.date,inPeriod:inP};
+    });
+  });
+  R.projects=DB.climbProjects().map(function(p){
+    const st=cum[p.id]||{tries:0,periodTries:0,sent:null,sessions:{},last:''};
+    return {id:p.id,name:p.name||'?',grade:p.grade||'',tries:st.tries,periodTries:st.periodTries,
+      nSessions:Object.keys(st.sessions).length,sent:st.sent,last:st.last};
+  }).filter(function(p){return p.tries>0||!p.sent;});
+  const nx=R.ladder.sport.next;
+  R.projectsAbove=[];
+  if(nx){
+    const top=Math.max.apply(null,nx.grades.map(_crGradeIdx));
+    R.projectsAbove=R.projects.filter(function(p){return !p.sent&&_crGradeIdx(p.grade)>top;});
+    R.projectsAboveTier=nx.grades.join('/');
+  }
+
+  // ── limiters ─────────────────────────────────────────
+  const as=DB.climbAssessments().filter(function(a){return a&&a.date&&a.date<=to;})
+    .slice().sort(function(a,b){return b.date.localeCompare(a.date);});
+  R.assess={latest:as[0]||null,prev:as[1]||null,items:_crAssessItems(as[0]),prevItems:_crAssessItems(as[1])};
+  R.assess.ageWeeks=as[0]?Math.floor(_daysBetween(as[0].date,to)/7):null;
+  R.assess.changes=R.assess.items.map(function(it){
+    const p=R.assess.prevItems.filter(function(x){return x.key===it.key;})[0];
+    if(!p||!(p.n>0))return null;
+    if(it.key==='pe'&&p.load!==it.load)return {key:it.key,label:it.label,note:'load changed, not comparable'};
+    const pct=Math.round((it.n-p.n)/p.n*1000)/10;
+    return {key:it.key,label:it.label,from:p.txt,to:it.txt,pct:pct};
+  }).filter(Boolean);
+  R.fbProg=_fbReportProg(from,to);
+
+  // ── load + recovery ──────────────────────────────────
+  const dl=weekRows.filter(function(w){return w.key==='deload'&&w.complete&&w.au>0;});
+  const nd=weekRows.filter(function(w){return w.key!=='deload'&&w.complete&&w.au>0;});
+  const avg=function(a){return a.length?Math.round(a.reduce(function(x,w){return x+w.au;},0)/a.length):null;};
+  const fingerDates={};
+  fbS.forEach(function(s){fingerDates[s.date]=1;});
+  sess.forEach(function(s){if(_climbBoardMoves(s)>0)fingerDates[s.date]=1;});
+  const fd=Object.keys(fingerDates).sort();
+  let b2b=0;
+  for(let i=1;i<fd.length;i++){if(_daysBetween(fd[i-1],fd[i])===1)b2b++;}
+  const fingersInDeload=[];
+  weekRows.forEach(function(w){
+    if(w.key!=='deload')return;
+    const end=addDays(w.mon,6);
+    fd.forEach(function(d){if(d>=w.mon&&d<=end)fingersInDeload.push(d);});
+  });
+  R.load={deloadAvg:avg(dl),otherAvg:avg(nd),deloadWeeks:dl.length,otherWeeks:nd.length,
+    b2b:b2b,fingersInDeload:fingersInDeload,
+    unrated:weekRows.reduce(function(a,w){return a+w.unrated;},0)};
+
+  R.headlines=_climbReportHeadlines(R);
+  return R;
+}
+
+function _crSent(o){return (o&&o.grades?o.grades.join('/'):'')+' '+o.raw+'/'+o.need;}
+function _climbReportHeadlines(R){
+  const H=[],push=function(k,t){H.push({k:k,t:t});};
+  const o=R.overview;
+  if(!o.sessions&&!(R.volume.mix.fb)){push('watch','No climbing sessions in this period.');return H;}
+
+  // consistency vs the season-based target
+  if(o.completeWeeks>0){
+    const txt=o.sessInComplete+' sessions in '+o.completeWeeks+' full weeks against a season-based target of '+o.targetSum+
+      ' ('+o.weeksOnTarget+' of '+o.completeWeeks+' weeks on target).';
+    push(o.sessInComplete>=o.targetSum?'good':'watch','Consistency: '+txt);
+  }else push('info','Period is shorter than a full week, so consistency is not judged yet.');
+  if(o.longestGap>=14)push('watch','Longest gap between climbing sessions was '+o.longestGap+' days.');
+
+  // goal: pyramid ladders
+  const L=R.ladder;
+  ['sport','boulder'].forEach(function(d){
+    const l=L[d];
+    if(!l.rows.length)return;
+    const name=d==='sport'?'Rope':'Boulder';
+    if(l.complete){
+      push('good',name+' pyramid to '+l.target+' is complete — '+l.target+' is now the next project, or raise the target.');
+    }else{
+      const n=l.next;
+      const gain=l.gained>0?' This period added '+l.gained+' tier send'+(l.gained===1?'':'s')+'.':' No tier sends were added this period.';
+      push(l.gained>0?'good':(d==='sport'?'watch':'info'),
+        name+' pyramid to '+l.target+': next tier to fill is '+n.grades.join('/')+' ('+n.raw+'/'+n.need+' sends, need '+(n.need-n.raw)+' more).'+gain);
+    }
+  });
+
+  // hardest sends
+  ['sport','boulder'].forEach(function(d){
+    const h=R.hardest[d];
+    const name=d==='sport'?'Rope':'Boulder';
+    if(!h.now){if(d==='sport')push('gap','No clean '+name.toLowerCase()+' sends (OS / Flash / RP) logged in this period.');return;}
+    if(h.before&&_crGradeIdx(h.now)>_crGradeIdx(h.before))
+      push('good','New hardest '+name.toLowerCase()+' send: '+h.now+' (was '+h.before+').');
+    else if(h.before)
+      push('info','Hardest '+name.toLowerCase()+' send this period: '+h.now+' (best before: '+h.before+').');
+    else push('info','Hardest '+name.toLowerCase()+' send this period: '+h.now+'.');
+  });
+
+  // projects
+  R.projects.filter(function(p){return p.sent&&p.sent.inPeriod;}).forEach(function(p){
+    push('good','Sent '+p.name+' ('+p.grade+') on the '+_ordinal(p.sent.tryNo)+' try across '+p.nSessions+' session'+(p.nSessions===1?'':'s')+'.');
+  });
+  if(R.projectsAbove.length)
+    push('watch',R.projectsAbove.length+' open project'+(R.projectsAbove.length===1?' is':'s are')+' above your lowest incomplete tier ('+R.projectsAboveTier+'): '+
+      R.projectsAbove.map(function(p){return p.name+' '+p.grade;}).join(', ')+'. The pyramid fills bottom-up, so sends at '+R.projectsAboveTier+' come first.');
+  R.projects.filter(function(p){return !p.sent&&p.tries>=CLIMB_PROJECT_STUCK_TRIES&&p.periodTries>0;}).forEach(function(p){
+    push('info',p.name+' ('+p.grade+'): '+p.tries+' tries over '+p.nSessions+' sessions, still open.');
+  });
+
+  // limiters
+  const A=R.assess;
+  if(!A.latest)push('gap','No Lattice assessment on file — Self-Assess has nothing to point the next block at yet.');
+  else{
+    const high=A.items.filter(function(i){return i.pri==='High';});
+    if(high.length)push('watch','Limiters marked High priority ('+fmtDate(A.latest.date)+'): '+high.map(function(i){return i.label+' '+i.txt;}).join(' · ')+'.');
+    if(A.ageWeeks>=CLIMB_ASSESS_STALE_WEEKS)push('watch','Last assessment was '+A.ageWeeks+' weeks before the end of this period — a retest would show whether the block worked.');
+    A.changes.forEach(function(c){
+      if(c.pct==null)return;
+      if(Math.abs(c.pct)>=CLIMB_CHANGE_PCT)
+        push(c.pct>0?'good':'watch',c.label+': '+c.from+' → '+c.to+' ('+(c.pct>0?'+':'')+c.pct+'%) since the previous assessment.');
+    });
+  }
+  const fbUp=R.fbProg.filter(function(p){return p.n>=2&&p.chg>=10;});
+  const fbDn=R.fbProg.filter(function(p){return p.n>=2&&p.chg<=-10;});
+  if(fbUp.length)push('good','Fingerboard up: '+fbUp.map(function(p){return p.name+' '+(p.chg>0?'+':'')+p.chg+'%';}).join(' · ')+'.');
+  if(fbDn.length)push('watch','Fingerboard down: '+fbDn.map(function(p){return p.name+' '+p.chg+'%';}).join(' · ')+'.');
+  if(!R.volume.mix.fb)push('gap','No fingerboard sessions in this period.');
+
+  // load + recovery
+  const ld=R.load;
+  if(ld.deloadAvg!=null&&ld.otherAvg!=null&&ld.otherAvg>0){
+    if(ld.deloadAvg>=ld.otherAvg*0.8)
+      push('watch','Deload weeks were not much lighter for climbing: '+ld.deloadAvg+' AU against '+ld.otherAvg+' AU in other weeks.');
+    else push('good','Deload weeks were lighter for climbing: '+ld.deloadAvg+' AU against '+ld.otherAvg+' AU in other weeks.');
+  }
+  if(ld.fingersInDeload.length)
+    push('watch','Finger or board loading in a deload week ('+ld.fingersInDeload.map(fmtDate).join(', ')+') — the season plan removes it.');
+  if(ld.b2b>0)push('watch',ld.b2b+' time'+(ld.b2b===1?'':'s')+' finger or board loading was on back-to-back days.');
+  if(ld.unrated>0)push('info',ld.unrated+' climbing session'+(ld.unrated===1?'':'s')+' in the Planner had no RPE or minutes, so '+(ld.unrated===1?'it is':'they are')+' missing from the load figures.');
+  return H;
+}
+
+// ── saved snapshots + "is a report due" ────────────────
+function saveClimbReport(){
+  if(!_crCur){toast('Nothing to save yet');return;}
+  const R=_crCur;
+  const snap={id:Date.now(),createdAt:today(),from:R.from,to:R.to,label:_crLabel||'',
+    sessions:R.overview.sessions,hours:R.overview.hours,perWeek:R.overview.perWeek,weeks:R.weeks,
+    hardestSport:R.hardest.sport.now,hardestBoulder:R.hardest.boulder.now,
+    ladderSport:R.ladder.sport.rows.reduce(function(a,r){return a+r.have;},0),
+    ladderBoulder:R.ladder.boulder.rows.reduce(function(a,r){return a+r.have;},0),
+    targetSport:R.ladder.sport.target,targetBoulder:R.ladder.boulder.target};
+  const list=DB.climbReports();
+  list.push(snap);
+  DB.set('climb_reports',list);
+  toast('Report saved');
+  renderClimbReport();
+}
+function deleteClimbReport(id){
+  DB.set('climb_reports',DB.climbReports().filter(function(r){return String(r.id)!==String(id);}));
+  toast('Report deleted');
+  renderClimbReport();
+}
+function _crPrevSnap(from){
+  const l=DB.climbReports().filter(function(r){return r.to&&r.to<=from;})
+    .slice().sort(function(a,b){return String(a.to).localeCompare(String(b.to));});
+  return l.length?l[l.length-1]:null;
+}
+function climbReportDue(){
+  const dates=DB.climbSessions().filter(function(s){return s&&s.date;}).map(function(s){return s.date;}).sort();
+  if(dates.length<4)return null;
+  const saved=DB.climbReports().slice().sort(function(a,b){return String(a.to).localeCompare(String(b.to));});
+  const last=saved.length?saved[saved.length-1]:null;
+  let s=null;
+  try{s=getSeason();}catch(e){}
+  if(s){
+    const segs=seasonSegments(s);
+    if(segs.length){
+      const end=segs[segs.length-1].end;
+      if(end<today()&&(!last||!last.to||last.to<end))
+        return {id:'season',reason:'Your season finished on '+_fmtShort(end)+'.'};
+    }
+  }
+  const since=(last&&last.to)?last.to:dates[0];
+  const d=_daysBetween(since,today());
+  if(d>=REPORT_FIXED_WEEKS*7)
+    return {id:'w12',reason:'It has been '+Math.floor(d/7)+' weeks since your last climbing report.'};
+  return null;
+}
+function renderClimbReportBanner(){
+  const el=document.getElementById('climb-report-banner');
+  if(!el)return;
+  let due=null;
+  try{due=climbReportDue();}catch(e){}
+  if(!due){el.innerHTML='';return;}
+  el.innerHTML='<div class="card" style="margin-bottom:12px;border-left:3px solid #f0883e">'+
+    '<div style="font-size:13px;font-weight:700;margin-bottom:2px">📊 A climbing report is due</div>'+
+    '<div class="text-xs-muted" style="margin-bottom:8px">'+_esc(due.reason)+'</div>'+
+    '<button class="btn btn-climb btn-sm" onclick="climbMode(\'report\');climbReportRange(\''+due.id+'\')">Generate it</button>'+
+    '</div>';
+}
+
+// ── periods + UI ───────────────────────────────────────
+function climbReportPeriods(){
+  const dates=DB.climbSessions().filter(function(s){return s&&s.date;}).map(function(s){return s.date;}).sort();
+  const first=dates.length?dates[0]:today();
+  const t=today();
+  const out=[];
+  let s=null;
+  try{s=getSeason();}catch(e){}
+  if(s){
+    const segs=seasonSegments(s);
+    if(segs.length){
+      const a=segs[0].start,b=segs[segs.length-1].end;
+      if(a<=t)out.push({id:'season',label:'This season',from:a,to:b<t?b:t,
+        sub:_fmtShort(a)+' – '+_fmtShort(b)+(b<t?' · finished':' · in progress')});
+    }
+  }
+  out.push({id:'w12',label:'Last '+REPORT_FIXED_WEEKS+' weeks',
+    from:addDays(getMonday(t),-(REPORT_FIXED_WEEKS-1)*7),to:t,sub:''});
+  out.push({id:'all',label:'Since day 1',from:first,to:t,sub:_fmtShort(first)+' – today'});
+  return out;
+}
+let _crCur=null,_crRangeId='',_crLabel='',_crCustomOpen=false;
+function climbReportRange(id,fromVal,toVal){
+  const ps=climbReportPeriods();
+  let p=ps.filter(function(x){return x.id===id;})[0];
+  if(id==='custom'){
+    const a=fromVal||document.getElementById('crep-from').value;
+    const b=toVal||document.getElementById('crep-to').value;
+    if(!a||!b){toast('Pick both dates');return;}
+    if(a>b){toast('Start date is after the end date');return;}
+    p={id:'custom',label:'Custom',from:a,to:b,sub:''};
+  }
+  if(!p)p=ps[ps.length-1];
+  _crRangeId=p.id;_crLabel=p.label;
+  _crCur=buildClimbReport(p.from,p.to);
+  renderClimbReport();
+}
+function _crDelta(now,was,unit){
+  if(was==null)return '';
+  const d=Math.round((now-was)*10)/10;
+  if(!d)return '<span class="text-xxs-muted"> =</span>';
+  return '<span style="font-size:10px;color:'+(d>0?'#2ea043':'#f0883e')+'"> '+(d>0?'▲':'▼')+Math.abs(d)+(unit||'')+'</span>';
+}
+function _crLadderHtml(l,name){
+  if(!l.rows.length)return '';
+  const rows=l.rows.map(function(t){
+    const blocks=[];
+    for(let i=0;i<t.need;i++){
+      const filled=i<t.have;
+      blocks.push('<div style="flex:1;height:16px;border-radius:3px;margin:0 1px;background:'+(filled?'#2ea043':'transparent')+
+        ';border:1px solid '+(filled?'#2ea043':'var(--border,#30363d)')+'"></div>');
+    }
+    const pad=(8-t.need)/2;
+    return '<div style="display:flex;align-items:center;gap:6px;margin-bottom:3px">'+
+      '<div style="width:62px;flex-shrink:0;font-size:12px;font-weight:700;text-align:right">'+_esc(t.grades.join('/'))+'</div>'+
+      '<div style="flex:1;display:flex">'+(pad>0?'<div style="flex:'+pad+'"></div>':'')+blocks.join('')+(pad>0?'<div style="flex:'+pad+'"></div>':'')+'</div>'+
+      '<div style="width:46px;flex-shrink:0;text-align:right;font-size:11px;font-weight:700;color:'+(t.done?'#2ea043':'var(--muted)')+'">'+t.raw+'/'+t.need+
+      (t.have>t.before?'<span style="color:#2ea043"> +'+(t.have-t.before)+'</span>':'')+'</div></div>';
+  }).join('');
+  return '<div style="font-size:12px;font-weight:700;margin:8px 0 4px">'+name+' pyramid to '+_esc(l.target)+'</div>'+rows;
+}
+function renderClimbReport(){
+  const el=document.getElementById('climb-report');
+  if(!el)return;
+  const ps=climbReportPeriods();
+  if(!_crCur){
+    const p=ps[0];
+    _crRangeId=p.id;_crLabel=p.label;
+    _crCur=buildClimbReport(p.from,p.to);
+  }
+  const R=_crCur,o=R.overview;
+  const picker=ps.map(function(p){return '<button class="seg-btn'+(p.id===_crRangeId?' active':'')+'" style="flex:1;flex-shrink:0" onclick="climbReportRange(\''+p.id+'\')">'+_esc(p.label)+'</button>';}).join('')+
+    '<button class="seg-btn'+(_crRangeId==='custom'?' active':'')+'" style="flex-shrink:0" onclick="_crCustomOpen=!_crCustomOpen;renderClimbReport()">Custom</button>';
+  const custom=_crCustomOpen?'<div style="display:flex;gap:6px;align-items:flex-end;margin-top:8px">'+
+    '<div style="flex:1"><label class="text-xxs-muted">From</label><input type="date" id="crep-from" value="'+R.from+'" style="width:100%"></div>'+
+    '<div style="flex:1"><label class="text-xxs-muted">To</label><input type="date" id="crep-to" value="'+R.to+'" style="width:100%"></div>'+
+    '<button class="btn btn-climb btn-sm" onclick="climbReportRange(\'custom\')">Go</button></div>':'';
+  const sub=ps.filter(function(p){return p.id===_crRangeId;})[0];
+  const head='<div class="card" style="margin-bottom:12px">'+
+    '<div style="display:flex;gap:4px;overflow-x:auto">'+picker+'</div>'+custom+
+    '<div class="text-xs-muted" style="margin-top:8px">'+fmtDate(R.from)+' – '+fmtDate(R.to)+' · '+R.weeks+' weeks'+(sub&&sub.sub?' · '+_esc(sub.sub):'')+'</div></div>';
+
+  if(!o.sessions&&!R.volume.mix.fb)
+    return void(el.innerHTML=head+'<div class="card"><p class="text-sm-muted">No climbing sessions in this period.</p></div>');
+
+  const ICON={good:'✅',watch:'⚠️',gap:'📭',info:'ℹ️'};
+  const COL={good:'#2ea043',watch:'#f0883e',gap:'#8b949e',info:'#388bfd'};
+  const headlines='<div class="card" style="margin-bottom:12px"><div class="card-title">Headlines</div>'+
+    R.headlines.map(function(h){return '<div style="display:flex;gap:8px;margin-bottom:8px;align-items:flex-start">'+
+      '<span style="flex-shrink:0">'+ICON[h.k]+'</span>'+
+      '<span style="font-size:13px;line-height:1.5;border-left:2px solid '+COL[h.k]+';padding-left:8px">'+_esc(h.t)+'</span></div>';}).join('')+'</div>';
+
+  const prev=_crPrevSnap(R.from);
+  const box=function(v,l){return '<div style="flex:1;min-width:70px;text-align:center"><div style="font-size:18px;font-weight:800">'+v+'</div><div class="text-xxs-muted">'+l+'</div></div>';};
+  const period='<div class="card" style="margin-bottom:12px"><div class="card-title">The period</div>'+
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">'+
+    box(o.sessions+_crDelta(o.sessions,prev&&prev.sessions),'sessions')+
+    box(o.hours+'h','climbing')+
+    box(o.perWeek+_crDelta(o.perWeek,prev&&prev.perWeek),'per week')+
+    box(o.completeWeeks?(o.weeksOnTarget+'/'+o.completeWeeks):'–','weeks on target')+
+    box(o.longestGap+'d','longest gap')+'</div>'+
+    '<div class="text-xxs-muted">Target follows your season: deload 1 · base/taper 2 · build/peak 3 sessions a week (editable in the code, CLIMB_WEEK_TARGET).</div></div>';
+
+  const hd=function(d,name){const h=R.hardest[d];return h.now?name+' hardest send: <b>'+_esc(h.now)+'</b>'+(h.before?' <span class="text-xxs-muted">(before: '+_esc(h.before)+')</span>':''):'';};
+  const goal='<div class="card" style="margin-bottom:12px"><div class="card-title">Goal progress</div>'+
+    _crLadderHtml(R.ladder.sport,'Rope')+_crLadderHtml(R.ladder.boulder,'Boulder')+
+    '<div class="text-xs-muted" style="margin-top:8px">'+[hd('sport','Rope'),hd('boulder','Boulder')].filter(Boolean).join(' · ')+'</div>'+
+    '<div class="text-xxs-muted" style="margin-top:4px">Ladder counts all clean sends (OS / Flash / RP) up to '+fmtDate(R.to)+'; green “+n” = added this period. Change the target in Pyramid.</div></div>';
+
+  const projRows=R.projects.length?R.projects.map(function(p){
+    return '<div style="display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:3px 0;border-bottom:1px solid var(--border,#30363d)">'+
+      '<span>🎯 '+_esc(p.name)+' <span class="text-xxs-muted">'+_esc(p.grade)+'</span></span>'+
+      '<span class="text-xs-muted">'+(p.sent?'✅ '+_ordinal(p.sent.tryNo)+' try':p.tries+' tries · '+p.nSessions+' sess.')+
+      (p.periodTries?' · '+p.periodTries+' this period':'')+'</span></div>';}).join(''):
+    '<p class="text-sm-muted">No projects tracked.</p>';
+  const projects='<div class="card" style="margin-bottom:12px"><div class="card-title">Projects</div>'+projRows+'</div>';
+
+  const v=R.volume,m=v.mix;
+  const angTxt=Object.keys(v.angles).map(function(a){return a+' '+v.angles[a];}).join(' · ')||'no wall angle logged';
+  const volume='<div class="card" style="margin-bottom:12px"><div class="card-title">Volume</div>'+
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">'+box(v.routes,'routes')+box(v.meters+' m','climbed')+box(v.moves,'route moves')+box(m.boardMoves,'board moves')+box(m.fb,'fingerboard')+'</div>'+
+    '<div class="text-xs-muted">Rope '+m.sport+' · Boulder '+m.boulder+' · other/warm-up '+m.other+(m.arcMins?' · ARC '+m.arcMins+' min':'')+'</div>'+
+    '<div class="text-xs-muted" style="margin-top:2px">Angles: '+_esc(angTxt)+'</div></div>';
+
+  let lim='<div class="card" style="margin-bottom:12px"><div class="card-title">Limiters</div>';
+  if(R.assess.latest){
+    lim+='<div class="text-xxs-muted" style="margin-bottom:6px">Latest assessment '+fmtDate(R.assess.latest.date)+' · '+R.assess.ageWeeks+' weeks before the end of this period</div>'+
+      R.assess.items.map(function(i){
+        const ch=R.assess.changes.filter(function(c){return c.key===i.key;})[0];
+        return '<div style="display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:3px 0"><span>'+_esc(i.label)+_assessPriorityBadge(i.pri)+'</span><span><b>'+_esc(i.txt)+'</b>'+
+          (ch&&ch.pct!=null?'<span style="font-size:10px;color:'+(ch.pct>0?'#2ea043':'#f0883e')+'"> '+(ch.pct>0?'▲':'▼')+Math.abs(ch.pct)+'%</span>':'')+'</span></div>';}).join('');
+  }else lim+='<p class="text-sm-muted">No Lattice assessment on file.</p>';
+  if(R.fbProg.length){
+    lim+='<div style="font-size:12px;font-weight:700;margin:8px 0 4px">Fingerboard</div>'+R.fbProg.map(function(p){
+      return '<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:2px 0"><span>'+_esc(p.name)+(p.isLift?' (lift)':'')+'</span><span class="text-xs-muted">'+
+        _fbSigned(p.first)+' → '+_fbSigned(p.last)+' kg'+(p.n>=2?' · '+(p.chg>0?'+':'')+p.chg+'%':'')+'</span></div>';}).join('');
+  }
+  lim+='</div>';
+
+  const weeks='<div class="card" style="margin-bottom:12px"><div class="card-title">Week by week</div>'+
+    R.weekRows.map(function(w){
+      const ok=w.n>=w.target;
+      return '<div style="display:flex;align-items:center;gap:8px;font-size:12px;padding:3px 0;border-bottom:1px solid var(--border,#30363d)">'+
+        '<span style="width:54px;flex-shrink:0">'+_fmtShort(w.mon)+'</span>'+
+        '<span style="width:52px;flex-shrink:0;color:var(--muted)">'+_esc(w.key==='none'?'–':w.key)+'</span>'+
+        '<span style="flex:1;font-weight:700;color:'+(!w.complete?'var(--muted)':ok?'#2ea043':'#f0883e')+'">'+w.n+' / '+w.target+(w.complete?'':' (in progress)')+'</span>'+
+        '<span class="text-xs-muted">'+(w.au?w.au+' AU':'–')+'</span></div>';}).join('')+
+    '<div class="text-xxs-muted" style="margin-top:6px">AU = RPE × minutes of climbing sessions entered in the Planner; sessions without an RPE are not guessed.</div></div>';
+
+  const saved=DB.climbReports().slice().sort(function(a,b){return String(b.to).localeCompare(String(a.to));});
+  const savedHtml='<div class="card" style="margin-bottom:12px"><div class="card-title">Saved reports</div>'+
+    '<div style="display:flex;gap:8px;margin-bottom:8px"><button class="btn btn-climb btn-sm" style="flex:1" onclick="saveClimbReport()">💾 Save this report</button>'+
+    '<button class="btn btn-ghost btn-sm" style="flex:1" onclick="exportClimbReport()">📄 PDF</button></div>'+
+    (saved.length?saved.map(function(r){
+      return '<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;padding:3px 0">'+
+        '<span>'+_fmtShort(r.from)+' – '+_fmtShort(r.to)+' · '+r.sessions+' sess. · '+(r.hardestSport||'–')+'</span>'+
+        '<button class="btn btn-ghost btn-sm" style="padding:2px 8px;color:var(--red)" onclick="if(confirm(\'Delete this saved report?\'))deleteClimbReport('+r.id+')">🗑</button></div>';}).join(''):
+      '<p class="text-xs-muted">None yet. Saving keeps only the headline numbers, so the next report can show ▲▼ against it.</p>')+'</div>';
+
+  el.innerHTML=head+headlines+period+goal+projects+volume+lim+weeks+savedHtml;
+}
+
+function exportClimbReport(){
+  if(!_crCur){toast('Nothing to export');return;}
+  const R=_crCur,o=R.overview,v=R.volume;
+  const ladder=function(l,name){
+    if(!l.rows.length)return '';
+    return '<h2>'+name+' pyramid to '+_esc(l.target)+'</h2><table><tr><th>Tier</th><th class="n">Sends</th><th class="n">Needed</th><th class="n">Added this period</th></tr>'+
+      l.rows.map(function(t){return '<tr><td>'+_esc(t.grades.join('/'))+'</td><td class="n">'+t.raw+'</td><td class="n">'+t.need+'</td><td class="n">'+(t.have-t.before)+'</td></tr>';}).join('')+'</table>';
+  };
+  const proj=R.projects.length?'<h2>Projects</h2><table><tr><th>Project</th><th>Grade</th><th class="n">Tries</th><th class="n">Sessions</th><th>Status</th></tr>'+
+    R.projects.map(function(p){return '<tr><td>'+_esc(p.name)+'</td><td>'+_esc(p.grade)+'</td><td class="n">'+p.tries+'</td><td class="n">'+p.nSessions+'</td><td>'+(p.sent?'Sent, '+_ordinal(p.sent.tryNo)+' try':'Open')+'</td></tr>';}).join('')+'</table>':'';
+  const lim=R.assess.latest?'<h2>Limiters (assessment '+fmtDate(R.assess.latest.date)+')</h2><table><tr><th>Test</th><th>Result</th><th>Priority</th></tr>'+
+    R.assess.items.map(function(i){return '<tr><td>'+_esc(i.label)+'</td><td>'+_esc(i.txt)+'</td><td>'+_esc(i.pri||'')+'</td></tr>';}).join('')+'</table>':'';
+  const fb=R.fbProg.length?'<h2>Fingerboard progression</h2><table><tr><th>Exercise</th><th class="n">Sessions</th><th class="n">First</th><th class="n">Latest</th><th class="n">Change</th></tr>'+
+    R.fbProg.map(function(p){return '<tr><td>'+_esc(p.name)+(p.isLift?' (lift)':'')+'</td><td class="n">'+p.n+'</td><td class="n">'+_fbSigned(p.first)+'</td><td class="n">'+_fbSigned(p.last)+'</td><td class="n">'+(p.n>=2?(p.chg>0?'+':'')+p.chg+'%':'–')+'</td></tr>';}).join('')+'</table>':'';
+  const wk='<h2>Week by week</h2><table><tr><th>Week</th><th>Season</th><th class="n">Sessions</th><th class="n">Target</th><th class="n">AU</th></tr>'+
+    R.weekRows.map(function(w){return '<tr><td>'+_fmtShort(w.mon)+'</td><td>'+_esc(w.key==='none'?'–':w.key)+'</td><td class="n">'+w.n+'</td><td class="n">'+w.target+'</td><td class="n">'+(w.au||'–')+'</td></tr>';}).join('')+'</table>';
+  const html='<div class="mr"><h1>Climbing training report</h1>'+
+    '<div class="pr-sub">'+fmtDate(R.from)+' – '+fmtDate(R.to)+' · '+R.weeks+' weeks · generated '+fmtDate(R.generated)+'</div>'+
+    '<h2>Headlines</h2><ul>'+R.headlines.map(function(h){return '<li>'+_esc(h.t)+'</li>';}).join('')+'</ul>'+
+    '<h2>The period</h2><table><tr><th>Sessions</th><th>Hours</th><th>Per week</th><th>Weeks on target</th><th>Longest gap</th></tr>'+
+    '<tr><td class="n">'+o.sessions+'</td><td class="n">'+o.hours+'</td><td class="n">'+o.perWeek+'</td><td class="n">'+(o.completeWeeks?o.weeksOnTarget+'/'+o.completeWeeks:'–')+'</td><td class="n">'+o.longestGap+'d</td></tr></table>'+
+    ladder(R.ladder.sport,'Rope')+ladder(R.ladder.boulder,'Boulder')+proj+
+    '<h2>Volume</h2><table><tr><th>Routes</th><th>Metres</th><th>Route moves</th><th>Board moves</th><th>Fingerboard sessions</th></tr>'+
+    '<tr><td class="n">'+v.routes+'</td><td class="n">'+v.meters+'</td><td class="n">'+v.moves+'</td><td class="n">'+v.mix.boardMoves+'</td><td class="n">'+v.mix.fb+'</td></tr></table>'+
+    lim+fb+wk+
+    '<div class="pr-foot">Weekly target follows the season plan. AU = RPE × minutes of climbing sessions in the Planner; unrated sessions are not guessed. Ladder counts clean sends only (OS, Flash, RP).</div></div>';
+  const root=document.getElementById('print-root');
+  root.innerHTML=html;
+  const prevTitle=document.title;
+  document.title='Climbing report '+R.from+' to '+R.to;
+  const restore=function(){root.innerHTML='';document.title=prevTitle;window.removeEventListener('afterprint',restore);};
+  window.addEventListener('afterprint',restore);
+  setTimeout(restore,120000);
+  setTimeout(function(){window.print();},60);
+}
+
 function exportGymReport(){
   if(!_reportCur){toast('Nothing to export');return;}
   const R=_reportCur,o=R.overview;
@@ -8113,12 +8680,14 @@ function climbMode(mode){
   document.getElementById('climb-macro').style.display=mode==='macro'?'':'none';
   document.getElementById('climb-selfassess').style.display=mode==='selfassess'?'':'none';
   document.getElementById('gym-finger').style.display=mode==='finger'?'':'none';
+  const _cr=document.getElementById('climb-report');if(_cr)_cr.style.display=mode==='report'?'':'none';
   document.querySelectorAll('#tab-climb .seg-btn').forEach((b,i)=>{
-    b.classList.toggle('active',['log','pyramid','history','macro','selfassess','finger'][i]===mode);
+    b.classList.toggle('active',['log','pyramid','history','macro','selfassess','finger','report'][i]===mode);
   });
   if(mode==='pyramid')renderPyramid();
   if(mode==='history'){_climbHistoryShown=HISTORY_PAGE_SIZE;renderClimbHistory();}
-  if(mode==='log')renderClimbTemplates();
+  if(mode==='log'){renderClimbTemplates();try{renderClimbReportBanner();}catch(e){}}
+  if(mode==='report'){try{_crCur=null;renderClimbReport();}catch(e){const el=document.getElementById('climb-report');if(el)el.innerHTML='<div class="card"><p class="text-sm-muted">The report could not be built from your data.</p></div>';console.error(e);}}
   if(mode==='macro')renderMacrocycle();
   if(mode==='selfassess'){renderSelfAssess();renderAssessments();}
   if(mode==='finger'){fbMode('log');renderFBExercises();}
